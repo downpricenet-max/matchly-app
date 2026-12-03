@@ -1,0 +1,169 @@
+const mongoose = require('mongoose');
+const Schema = mongoose.Schema;
+
+// Define the user schema
+const userSchema = new Schema({
+  firstName: {
+    type: String,
+    required: true,
+  },
+  lastName: {
+    type: String,
+  },
+  email: {
+    type: String,
+    required: true,
+    unique: true,
+  },
+  password: {
+    type: String,
+    required: true,
+  },
+  gender: {
+    type: String,
+    required: true,
+  },
+  dateOfBirth: {
+    type: String,
+    required: true,
+  },
+  type: {
+    type: String,
+    required: true,
+  },
+  location: {
+    type: String,
+    required: true,
+  },
+  // --- НОВИ ПОЛЕТА ЗА ВИСОЧИНА И РАБОТА ---
+  height: {
+    type: String,
+    default: '',
+  },
+  occupation: {
+    type: String,
+    default: '',
+  },
+  // --- ПОЛЕ ЗА ИНТЕРЕСИ ---
+  interests: {
+    type: [String],
+    default: [],
+  },
+  // Настроения---
+  mood: {
+    type: String,
+  },
+hometown: {
+  type: String,
+  default: '',
+},
+  datingPreferences: [
+    {
+      type: String,
+    },
+  ],
+  lookingFor: {
+    type: String,
+    required: true,
+  },
+  imageUrls: [
+    {
+      type: String, // Store URLs of profile pictures
+    },
+  ],
+  prompts: [
+    {
+      question: {
+        type: String,
+        required: true,
+      },
+      answer: {
+        type: String,
+        required: true,
+      },
+    },
+  ],
+  likedProfiles: [
+    {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
+  ],
+  receivedLikes: [
+    {
+      userId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        required: true,
+      },
+      image: {
+        type: String,
+        required: true,
+      },
+      comment: {
+        type: String,
+      },
+    },
+  ],
+  matches: [
+    {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
+  ],
+  lastLogin: {
+    type: Date,
+    default: Date.now,
+  },
+  lastActive: {
+    type: Date,
+    default: Date.now,
+  },
+  visibility: {
+    type: String,
+    enum: ['public', 'hidden'],
+    default: 'public',
+  },
+  blockedUsers: [
+    {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+    },
+  ],
+  notificationPreferences: {
+    // Define notification preferences here
+  },
+  // --- ПОЛЕТА ЗА РЕКЛАМИ И ЕЖЕДНЕВНИ ПРЕДЛОЖЕНИЯ ---
+  extraMatchesUnlocked: {
+    type: Number,
+    default: 0,
+  },
+  lastExtraMatchDate: {
+    type: String,
+    default: '',
+  },
+  dailyMatches: [
+    {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
+  ],
+  lastMatchDate: {
+    type: String,
+    default: '',
+  },
+  // --- ПОЛЕТА ЗА ZITORA (ЕЗИ / ТУРА) ---
+  zitoraTossCount: {
+    type: Number,
+    default: 0,
+  },
+  lastZitoraTossDate: {
+    type: String,
+    default: '',
+  },
+}); // <-- Тук липсваше тази затваряща скоба за новата схема
+
+// Create the User model
+const User = mongoose.model('User', userSchema);
+
+module.exports = User;
