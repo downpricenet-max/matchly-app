@@ -1,0 +1,895 @@
+import 'dotenv/config';
+import express from 'express';
+import bodyParser from 'body-parser';
+import mongoose from 'mongoose';
+import cors from 'cors';
+import http from 'http';
+import { Server } from 'socket.io';
+import jwt from 'jsonwebtoken';
+import multer from 'multer';
+import { v2 as cloudinary } from 'cloudinary';
+
+import User from './models/user.js';
+import MessageModel from './models/message.js';
+
+const app = express();
+const port = 3000;
+
+app.use(cors());
+app.use(bodyParser.urlencoded({ extended: false }));
+app.use(bodyParser.json());
+app.use(express.json());
+
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: {
+    origin: '*',
+  },
+});
+
+const upload = multer({ storage: multer.memoryStorage() });
+
+// Връзка с MongoDB Atlas
+mongoose
+  .connect(
+    'mongodb+srv://downpricenet_db_user:Donkihot1%40@cluster0.3kpaxom.mongodb.net/matchly?retryWrites=true&w=majority'
+  )
+  .then(() => {
+    console.log('Connected to MongoDB');
+  })
+  .catch((error) => {
+    console.log('Error connecting to MongoDB', error);
+  });
+
+// Функция за генериране на JWT токен
+const generateToken = (user) => {
+  const payload = {
+    userId: user._id,
+    email: user.email,
+  };
+  const token = jwt.sign(payload, 'secretKey', { expiresIn: '1d' });
+  return token;
+};
+
+// 0. Endpoint за качване на снимка в Cloudinary
+app.post('/upload', upload.single('image'), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ message: 'Липсва файл за качване' });
+    }
+
+    const result = await new Promise((resolve, reject) => {
+      const stream = cloudinary.uploader.upload_stream(
+        { folder: 'sparkmate/users' },
+        (error, uploadResult) => {
+          if (error) return reject(error);
+          resolve(uploadResult);
+        }
+      );
+      stream.end(req.file.buffer);
+    });
+
+    return res.status(200).json({ url: result.secure_url });
+  } catch (error) {
+    console.error('Грешка при качване в Cloudinary:', error);
+    return res.status(500).json({
+      message: 'Неуспешно качване на снимката',
+      error: error.message,
+    });
+  }
+});
+
+// 1. Endpoint за взимане на потребител
+app.get('/users/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+    return res.status(200).json({ user });
+  } catch (error) {
+    return res.status(500).json({ message: 'Error fetching the user details' });
+  }
+});
+
+// 2. Endpoint за обновяване на възрастов диапазон
+app.put('/update-age-range', async (req, res) => {
+  try {
+    const { userId, minAge, maxAge } = req.body;
+    const updatedUser = await User.findByIdAndUpdate(
+      userId,
+      { ageRange: { min: minAge, max: maxAge } },
+      { new: true }
+    );
+    if (!updatedUser) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+    res.status(200).json({ message: 'Age range updated successfully', updatedUser });
+  } catch (error) {
+    res.status(500).json({ message: 'Internal server error', error });
+  }
+});
+
+// 3. Login endpoint
+app.post('/login', async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    const user = await User.findOne({ email });
+    if (!user || user.password !== password) {
+      return res.status(401).json({ message: 'Invalid email or password' });
+    }
+    const token = generateToken(user);
+    return res.status(200).json({ token, userId: user._id });
+  } catch (error) {
+    return res.status(500).json({ message: 'login failed' });
+  }
+});
+
+// 4. Endpoint за регистрация на нов потребител
+app.post('/register', async (req, res) => {
+  try {
+    const userData = req.body;
+    console.log('--- Получени данни за регистрация ---:', userData);
+
+    if (!userData.email || !userData.password) {
+      return res.status(400).json({ message: 'Моля, въведете имейл и парола!' });
+    }
+
+    const existingUser = await User.findOne({ email: userData.email });
+    if (existingUser) {
+      return res.status(400).json({ message: 'Потребител с този имейл вече съществува!' });
+    }
+
+    const newUser = new User(userData);
+    console.log('База данни:', mongoose.connection.name, 'Колекция:', User.collection.name);
+    await newUser.save();
+
+    const token = generateToken(newUser);
+
+    console.log('Успешна регистрация за потребител:', newUser._id);
+    return res.status(201).json({
+      message: 'Регистрацията е успешна!',
+      token,
+      userId: newUser._id,
+    });
+  } catch (error) {
+    console.error('Грешка при Mongoose валидация/запис:', error);
+    if (error.name === 'ValidationError') {
+      const missingFields = Object.keys(error.errors).join(', ');
+      return res.status(400).json({
+        message: `Липсват задължителни полета: ${missingFields}`,
+      });
+    }
+    return res.status(500).json({ message: 'Грешка на сървъра при регистрация', error: error.message });
+  }
+});
+
+// 4b. Google Sign-In / Registration endpoint
+app.post('/auth/google', async (req, res) => {
+  try {
+    const { email, name, firstName, photo, googleId } = req.body;
+
+    if (!email) {
+      return res.status(400).json({ message: 'Липсва имейл от Google акаунта!' });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    let user = await User.findOne({ email: normalizedEmail });
+    let isNewUser = false;
+
+    const resolvedFirstName =
+      firstName ||
+      (name ? name.trim().split(/\s+/)[0] : 'Потребител');
+
+    if (!user) {
+      isNewUser = true;
+      user = new User({
+        email: normalizedEmail,
+        firstName: resolvedFirstName,
+        name: name || resolvedFirstName,
+        googleId: googleId || undefined,
+        imageUrls: photo ? [photo] : [],
+      });
+      await user.save();
+    } else if (googleId && !user.googleId) {
+      user.googleId = googleId;
+      if (photo && (!user.imageUrls || user.imageUrls.length === 0)) {
+        user.imageUrls = [photo];
+      }
+      await user.save();
+    }
+
+    const token = generateToken(user);
+    const hasCompletedProfile = Boolean(user.dateOfBirth && user.gender);
+
+    return res.status(isNewUser ? 201 : 200).json({
+      message: isNewUser ? 'Успешна регистрация с Google!' : 'Успешен вход с Google!',
+      token,
+      userId: user._id,
+      isNewUser,
+      hasCompletedProfile,
+    });
+  } catch (error) {
+    console.error('Грешка в /auth/google:', error);
+    return res.status(500).json({
+      message: 'Грешка при вход с Google',
+      error: error.message,
+    });
+  }
+});
+
+// 5. Matches endpoint (Точно 3 фиксирани дневни предложения за деня)
+app.get('/matches', async (req, res) => {
+  try {
+    const { userId } = req.query;
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    let filter = { _id: { $ne: userId } };
+    if (user.gender === 'Men') filter.gender = 'Women';
+    else if (user.gender === 'Women') filter.gender = 'Men';
+
+    if (user.ageRange && user.ageRange.min && user.ageRange.max) {
+      filter.age = { $gte: user.ageRange.min, $lte: user.ageRange.max };
+    }
+
+    const currentUser = await User.findById(userId)
+      .populate('matches', '_id')
+      .populate('likedProfiles', '_id');
+
+    const friendIds = (currentUser.matches || []).map((f) => f._id.toString());
+    const crushIds = (currentUser.likedProfiles || []).map((c) => c._id.toString());
+    const blockedIds = (currentUser.blockedUsers || []).map((b) => b.toString());
+
+    const excludeIds = Array.from(new Set([userId, ...friendIds, ...crushIds, ...blockedIds]));
+
+    const today = new Date().toDateString();
+    let dailyMatches = user.dailyMatches || [];
+    let lastDate = user.lastMatchDate;
+
+    let dailyMatchesStr = dailyMatches.map((id) => id.toString());
+
+    if (lastDate !== today || dailyMatchesStr.length === 0) {
+      const availableMatches = await User.find(filter)
+        .where('_id')
+        .nin(excludeIds);
+
+      const shuffled = availableMatches.sort(() => 0.5 - Math.random());
+
+      dailyMatchesStr = shuffled.slice(0, 3).map((m) => m._id.toString());
+
+      await User.findByIdAndUpdate(userId, {
+        $set: {
+          dailyMatches: dailyMatchesStr,
+          lastMatchDate: today,
+        },
+      });
+    }
+
+    const activeDailyMatches = dailyMatchesStr.filter((id) => !excludeIds.includes(id));
+    const matches = await User.find({ _id: { $in: activeDailyMatches } });
+
+    console.log(
+      'MATCHES -> DB:',
+      mongoose.connection.name,
+      '| User gender:',
+      user.gender,
+      '| Filter:',
+      filter,
+      '| Daily count:',
+      matches.length
+    );
+
+    return res.status(200).json({
+      matches,
+      totalCount: dailyMatchesStr.length,
+      remainingCount: activeDailyMatches.length,
+    });
+  } catch (error) {
+    console.error('Грешка в /matches:', error);
+    return res.status(500).json({ message: 'Internal server error' });
+  }
+});
+
+// 6. Extra matches endpoint (Лимит 5 на 4 часа, като при нулиране остават само тези с чат)
+const EXTRA_LIMIT = 5;
+const EXTRA_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+
+app.post('/matches/extra/reset', async (req, res) => {
+  try {
+    const { userId } = req.body;
+    if (!userId) {
+      return res.status(400).json({ message: 'Липсва userId' });
+    }
+
+    const currentUser = await User.findById(userId);
+    if (!currentUser) {
+      return res.status(404).json({ message: 'Потребителят не е намерен' });
+    }
+
+    const existingMessages = await MessageModel.find({
+      $or: [{ senderId: userId }, { receiverId: userId }],
+    }).select('senderId receiverId');
+
+    const chatPartnerIds = new Set();
+    existingMessages.forEach((msg) => {
+      const sId = msg.senderId ? msg.senderId.toString() : '';
+      const rId = msg.receiverId ? msg.receiverId.toString() : '';
+      if (sId && sId !== userId.toString()) chatPartnerIds.add(sId);
+      if (rId && rId !== userId.toString()) chatPartnerIds.add(rId);
+    });
+
+    const keptExtraIds = (currentUser.extraMatches || [])
+      .map((id) => id.toString())
+      .filter((id) => chatPartnerIds.has(id));
+
+    await User.findByIdAndUpdate(userId, {
+      $set: {
+        extraMatchesUnlocked: 0,
+        extraMatches: keptExtraIds,
+        extraCooldownEndTime: null,
+      },
+    });
+
+    return res.status(200).json({ message: 'Бонус предложенията са нулирани към 0/5.' });
+  } catch (error) {
+    console.error('Грешка в /matches/extra/reset:', error);
+    return res.status(500).json({ message: 'Server error', error: error.message });
+  }
+});
+
+app.get('/matches/extra', async (req, res) => {
+  try {
+    const { userId } = req.query;
+    if (!userId) {
+      return res.status(400).json({ message: 'Липсва userId в заявката' });
+    }
+
+    let currentUser = await User.findById(userId);
+    if (!currentUser) {
+      return res.status(404).json({ message: 'Потребителят не е намерен' });
+    }
+
+    const now = Date.now();
+    let extraUnlocked = currentUser.extraMatchesUnlocked || 0;
+    let currentExtraIds = (currentUser.extraMatches || []).map((id) => id.toString());
+
+    const existingMessages = await MessageModel.find({
+      $or: [{ senderId: userId }, { receiverId: userId }],
+    }).select('senderId receiverId');
+
+    const chatPartnerIds = new Set();
+    existingMessages.forEach((msg) => {
+      const sId = msg.senderId ? msg.senderId.toString() : '';
+      const rId = msg.receiverId ? msg.receiverId.toString() : '';
+      if (sId && sId !== userId.toString()) chatPartnerIds.add(sId);
+      if (rId && rId !== userId.toString()) chatPartnerIds.add(rId);
+    });
+
+    if (currentUser.extraCooldownEndTime && now >= Number(currentUser.extraCooldownEndTime)) {
+      extraUnlocked = 0;
+      currentExtraIds = currentExtraIds.filter((id) => chatPartnerIds.has(id));
+      currentUser = await User.findByIdAndUpdate(
+        userId,
+        {
+          $set: {
+            extraMatchesUnlocked: 0,
+            extraMatches: currentExtraIds,
+            extraCooldownEndTime: null,
+          },
+        },
+        { new: true }
+      );
+    }
+
+    if (extraUnlocked >= EXTRA_LIMIT) {
+      return res.status(400).json({
+        message: `Достигнат е максималният лимит от ${EXTRA_LIMIT} допълнителни профила за 4 часа!`,
+      });
+    }
+
+    let filter = { _id: { $ne: userId } };
+    if (currentUser.gender === 'Men') filter.gender = 'Women';
+    else if (currentUser.gender === 'Women') filter.gender = 'Men';
+
+    const friendIds = (currentUser.matches || []).map((id) => id.toString());
+    const crushIds = (currentUser.likedProfiles || []).map((id) => id.toString());
+    const blockedIds = (currentUser.blockedUsers || []).map((id) => id.toString());
+    const dailyMatchIds = (currentUser.dailyMatches || []).map((id) => id.toString());
+
+    const strictExcludeIds = Array.from(
+      new Set([
+        userId.toString(),
+        ...friendIds,
+        ...crushIds,
+        ...blockedIds,
+        ...dailyMatchIds,
+        ...currentExtraIds,
+        ...Array.from(chatPartnerIds),
+      ])
+    );
+
+    const strictCandidates = await User.find(filter)
+      .where('_id')
+      .nin(strictExcludeIds);
+
+    let extraMatch = null;
+
+    if (strictCandidates.length > 0) {
+      extraMatch = strictCandidates[Math.floor(Math.random() * strictCandidates.length)];
+    } else {
+      const allGenderCandidates = await User.find(filter);
+      const hardBlockedSet = new Set([
+        userId.toString(),
+        ...blockedIds,
+        ...Array.from(chatPartnerIds),
+      ]);
+      const dailySet = new Set(dailyMatchIds);
+      const extraSet = new Set(currentExtraIds);
+
+      let pool = allGenderCandidates.filter((u) => !hardBlockedSet.has(u._id.toString()));
+
+      const nonDailyPool = pool.filter((u) => !dailySet.has(u._id.toString()));
+      if (nonDailyPool.length > 0) {
+        pool = nonDailyPool;
+      }
+
+      const unseenExtraPool = pool.filter((u) => !extraSet.has(u._id.toString()));
+      if (unseenExtraPool.length > 0) {
+        pool = unseenExtraPool;
+      }
+
+      if (pool.length > 0) {
+        extraMatch = pool[Math.floor(Math.random() * pool.length)];
+      }
+    }
+
+    if (!extraMatch) {
+      return res.status(200).json({ matches: [], extraMatchesUnlocked: extraUnlocked });
+    }
+
+    const nextCount = extraUnlocked + 1;
+    const setFields = {
+      extraMatchesUnlocked: nextCount,
+      lastExtraMatchDate: new Date().toDateString(),
+    };
+
+    if (nextCount >= EXTRA_LIMIT) {
+      setFields.extraCooldownEndTime = now + EXTRA_COOLDOWN_MS;
+    }
+
+    const updatedUser = await User.findByIdAndUpdate(
+      userId,
+      {
+        $set: setFields,
+        $addToSet: {
+          extraMatches: extraMatch._id,
+        },
+      },
+      { new: true }
+    );
+
+    return res.status(200).json({
+      matches: [extraMatch],
+      extraMatchesUnlocked: updatedUser.extraMatchesUnlocked,
+    });
+  } catch (error) {
+    console.error('Грешка в /matches/extra:', error);
+    return res.status(500).json({ message: 'Server error', error: error.message });
+  }
+});
+
+// 7. Like profile
+app.post('/like-profile', async (req, res) => {
+  try {
+    const { userId, likedUserId, image, comment } = req.body;
+    await User.findByIdAndUpdate(likedUserId, {
+      $push: { receivedLikes: { userId, image, comment } },
+    });
+    await User.findByIdAndUpdate(userId, {
+      $push: { likedProfiles: likedUserId },
+    });
+    return res.status(200).json({ message: 'Profile liked successfully' });
+  } catch (error) {
+    return res.status(500).json({ message: 'Internal server error' });
+  }
+});
+
+// 8. Received likes
+app.get('/received-likes/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const likes = await User.findById(userId)
+      .populate('receivedLikes.userId', 'firstName imageUrls prompts')
+      .select('receivedLikes');
+    return res.status(200).json({ receivedLikes: likes.receivedLikes });
+  } catch (error) {
+    return res.status(500).json({ message: 'Internal server error' });
+  }
+});
+
+// 9. Create match
+app.post('/create-match', async (req, res) => {
+  try {
+    const { currentUserId, selectedUserId } = req.body;
+    await User.findByIdAndUpdate(selectedUserId, {
+      $push: { matches: currentUserId },
+      $pull: { likedProfiles: currentUserId },
+    });
+    await User.findByIdAndUpdate(currentUserId, {
+      $push: { matches: selectedUserId },
+    });
+    await User.findByIdAndUpdate(currentUserId, {
+      $pull: { receivedLikes: { userId: selectedUserId } },
+    });
+    return res.status(200).json({ message: 'Match created successfully' });
+  } catch (error) {
+    return res.status(500).json({ message: 'Error creating a match', error });
+  }
+});
+
+// 10. Get matches
+app.get('/get-matches/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const user = await User.findById(userId).populate('matches');
+    if (!user) return res.status(404).json({ message: 'User not found' });
+
+    const matchesWithDetails = await Promise.all(
+      user.matches.map(async (match) => {
+        const lastMsg = await MessageModel.findOne({
+          $or: [
+            { senderId: userId, receiverId: match._id },
+            { senderId: match._id, receiverId: userId },
+          ],
+        }).sort({ timestamp: -1, createdAt: -1 });
+
+        const messagesCount = await MessageModel.countDocuments({
+          $or: [
+            { senderId: userId, receiverId: match._id },
+            { senderId: match._id, receiverId: userId },
+          ],
+        });
+
+        const lastTime = lastMsg ? lastMsg.timestamp || lastMsg.createdAt : null;
+
+        return {
+          ...match._doc,
+          lastMessage: lastMsg ? lastMsg.message : null,
+          lastSenderId: lastMsg ? lastMsg.senderId.toString() : null,
+          lastMessageAt: lastTime,
+          messagesCount: messagesCount,
+        };
+      })
+    );
+
+    return res.status(200).json({ matches: matchesWithDetails });
+  } catch (error) {
+    console.error('Грешка в /get-matches:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  }
+});
+
+// 11. Chat create
+app.post('/chat/create', async (req, res) => {
+  try {
+    const senderId = req.body.senderId || req.body.sender;
+    const receiverId = req.body.receiverId || req.body.receiver;
+    const messageText = req.body.message;
+
+    if (!senderId || !receiverId) {
+      return res.status(400).json({ error: 'Липсват senderId или receiverId в заявката!' });
+    }
+
+    await User.findByIdAndUpdate(senderId, {
+      $addToSet: { matches: receiverId },
+    });
+    await User.findByIdAndUpdate(receiverId, {
+      $addToSet: { matches: senderId },
+    });
+
+    if (messageText) {
+      const newMessage = new MessageModel({
+        senderId,
+        receiverId,
+        message: messageText,
+      });
+      await newMessage.save();
+    }
+
+    return res.status(200).json({
+      members: [senderId, receiverId],
+      message: 'Чатът е готов и е добавен в matches',
+    });
+  } catch (error) {
+    console.error('Грешка в /chat/create:', error);
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+// 12. Messages post (Създаване на мач при първо съобщение)
+app.post('/messages', async (req, res) => {
+  try {
+    const { senderId, receiverId, message, chatId, messageType } = req.body;
+    const finalMessageText = message || req.body.messageText;
+
+    await User.findByIdAndUpdate(senderId, {
+      $addToSet: { matches: receiverId },
+    });
+    await User.findByIdAndUpdate(receiverId, {
+      $addToSet: { matches: senderId },
+    });
+
+    const newMessage = new MessageModel({
+      senderId,
+      receiverId,
+      message: finalMessageText,
+      chatId,
+      messageType,
+    });
+
+    await newMessage.save();
+    return res.status(201).json(newMessage);
+  } catch (error) {
+    console.log('Error sending message', error);
+    return res.status(500).json({ message: 'Error sending message', error: error.message });
+  }
+});
+
+// 13. Messages get
+app.get('/messages', async (req, res) => {
+  try {
+    const { senderId, receiverId } = req.query;
+    const messages = await MessageModel.find({
+      $or: [
+        { senderId, receiverId },
+        { senderId: receiverId, receiverId: senderId },
+      ],
+    }).populate('senderId', '_id name');
+    return res.status(200).json(messages);
+  } catch (error) {
+    return res.status(500).json({ message: 'Error in getting messages', error });
+  }
+});
+
+// Socket.IO
+io.on('connection', (socket) => {
+  console.log('a user is connected');
+
+  socket.on('sendMessage', async (data) => {
+    try {
+      const { senderId, receiverId, message } = data;
+      await User.findByIdAndUpdate(senderId, {
+        $addToSet: { matches: receiverId },
+      });
+      await User.findByIdAndUpdate(receiverId, {
+        $addToSet: { matches: senderId },
+      });
+      const newMessage = new MessageModel({ senderId, receiverId, message });
+      await newMessage.save();
+      io.to(receiverId).emit('receiveMessage', newMessage);
+    } catch (error) {
+      console.log('Error handling socket messages');
+    }
+  });
+
+  socket.on('disconnect', () => {
+    console.log('user disconnected');
+  });
+});
+
+// 14. Endpoint за изтриване на чат и връщане към предложенията
+app.post('/chat/delete', async (req, res) => {
+  try {
+    const { currentUserId, targetUserId } = req.body;
+
+    if (!currentUserId || !targetUserId) {
+      return res.status(400).json({ message: 'Липсват идентификатори!' });
+    }
+
+    await User.findByIdAndUpdate(currentUserId, {
+      $pull: {
+        matches: targetUserId,
+        likedProfiles: targetUserId,
+        dailyMatches: targetUserId,
+        extraMatches: targetUserId,
+      },
+    });
+
+    await User.findByIdAndUpdate(targetUserId, {
+      $pull: {
+        matches: currentUserId,
+        likedProfiles: currentUserId,
+        dailyMatches: currentUserId,
+        extraMatches: currentUserId,
+      },
+    });
+
+    await MessageModel.deleteMany({
+      $or: [
+        { senderId: currentUserId, receiverId: targetUserId },
+        { senderId: targetUserId, receiverId: currentUserId },
+      ],
+    });
+
+    return res.status(200).json({ message: 'Чатът е изтрит и потребителят е върнат в предложенията.' });
+  } catch (error) {
+    console.error('Грешка при изтриване на чат:', error);
+    return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
+  }
+});
+
+// 15. Endpoint за блокиране на потребител
+app.post('/user/block', async (req, res) => {
+  try {
+    const { currentUserId, targetUserId } = req.body;
+
+    if (!currentUserId || !targetUserId) {
+      return res.status(400).json({ message: 'Липсват идентификатори!' });
+    }
+
+    await User.findByIdAndUpdate(currentUserId, {
+      $pull: {
+        matches: targetUserId,
+        likedProfiles: targetUserId,
+        dailyMatches: targetUserId,
+        extraMatches: targetUserId,
+      },
+      $addToSet: { blockedUsers: targetUserId },
+    });
+
+    await User.findByIdAndUpdate(targetUserId, {
+      $pull: {
+        matches: currentUserId,
+        likedProfiles: currentUserId,
+        dailyMatches: currentUserId,
+        extraMatches: currentUserId,
+      },
+    });
+
+    return res.status(200).json({ message: 'Потребителят е блокиран успешно.' });
+  } catch (error) {
+    console.error('Грешка при блокиране:', error);
+    return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
+  }
+});
+
+// 16. Endpoint за взимане на профили за Zitora секцията
+app.get('/zitora-profiles', async (req, res) => {
+  try {
+    const { userId } = req.query;
+    const currentUser = await User.findById(userId);
+    if (!currentUser) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    let filter = { _id: { $ne: userId } };
+    if (currentUser.gender === 'Men') filter.gender = 'Women';
+    else if (currentUser.gender === 'Women') filter.gender = 'Men';
+
+    const friendIds = (currentUser.matches || []).map((id) => id.toString());
+    const crushIds = (currentUser.likedProfiles || []).map((id) => id.toString());
+    const blockedIds = (currentUser.blockedUsers || []).map((id) => id.toString());
+
+    const excludeIds = Array.from(new Set([userId, ...friendIds, ...crushIds, ...blockedIds]));
+
+    const profiles = await User.find(filter).where('_id').nin(excludeIds);
+    const totalUsers = await User.countDocuments();
+
+    console.log(
+      'ZITORA -> DB:',
+      mongoose.connection.name,
+      '| Total users:',
+      totalUsers,
+      '| User gender:',
+      currentUser.gender,
+      '| Filter:',
+      filter,
+      '| Found:',
+      profiles.length
+    );
+
+    return res.status(200).json({ profiles });
+  } catch (error) {
+    console.error('Грешка в /zitora-profiles:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  }
+});
+
+// 17. Endpoint за отчитане на хвърляне на монета в Zitora с дневен лимит (до 5)
+app.post('/zitora-toss', async (req, res) => {
+  try {
+    const { userId } = req.body;
+    const currentUser = await User.findById(userId);
+    if (!currentUser) {
+      return res.status(404).json({ message: 'Потребителят не е намерен' });
+    }
+
+    const today = new Date().toDateString();
+    let tossCount = currentUser.zitoraTossCount || 0;
+    let lastTossDate = currentUser.lastZitoraTossDate;
+
+    if (lastTossDate !== today) {
+      tossCount = 0;
+      await User.findByIdAndUpdate(userId, {
+        $set: { zitoraTossCount: 0, lastZitoraTossDate: today },
+      });
+    }
+
+    if (tossCount >= 5) {
+      return res.status(400).json({ message: 'Достигнат е максималният дневен лимит от 5 хвърляния!' });
+    }
+
+    const updatedUser = await User.findByIdAndUpdate(
+      userId,
+      {
+        $set: { lastZitoraTossDate: today },
+        $inc: { zitoraTossCount: 1 },
+      },
+      { new: true }
+    );
+
+    return res.status(200).json({ zitoraTossCount: updatedUser.zitoraTossCount });
+  } catch (error) {
+    console.error('Грешка в /zitora-toss:', error);
+    return res.status(500).json({ message: 'Server error', error: error.message });
+  }
+});
+
+// 18. Endpoint за обновяване на профила
+app.put('/update-profile/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const {
+      hometown,
+      location,
+      dateOfBirth,
+      imageUrls,
+      firstName,
+      height,
+      occupation,
+      interests,
+      lookingFor,
+      mood,
+      prompts,
+    } = req.body;
+
+    const updateData = {};
+    if (hometown !== undefined) updateData.hometown = hometown;
+    if (location !== undefined) updateData.location = location;
+    if (dateOfBirth !== undefined) updateData.dateOfBirth = dateOfBirth;
+    if (imageUrls !== undefined) updateData.imageUrls = imageUrls;
+    if (firstName !== undefined) updateData.firstName = firstName;
+    if (height !== undefined) updateData.height = height;
+    if (occupation !== undefined) updateData.occupation = occupation;
+    if (interests !== undefined) updateData.interests = interests;
+    if (lookingFor !== undefined) updateData.lookingFor = lookingFor;
+    if (mood !== undefined) updateData.mood = mood;
+    if (prompts !== undefined) updateData.prompts = prompts;
+
+    const updatedUser = await User.findByIdAndUpdate(
+      userId,
+      { $set: updateData },
+      { new: true }
+    );
+
+    if (!updatedUser) {
+      return res.status(404).json({ message: 'Потребителят не е намерен' });
+    }
+
+    return res.status(200).json({
+      message: 'Профилът е обновен успешно',
+      user: updatedUser,
+    });
+  } catch (error) {
+    console.error('Грешка при обновяване на профила:', error);
+    return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
+  }
+});
+
+server.listen(port, '0.0.0.0', () => {
+  console.log(`Server is running on port ${port} for all network devices`);
+});
