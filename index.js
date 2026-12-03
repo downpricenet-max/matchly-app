@@ -13,7 +13,11 @@ import User from './models/user.js';
 import MessageModel from './models/message.js';
 
 const app = express();
-const port = 3000;
+const port = process.env.PORT || 3000;
+const mongoUri =
+  process.env.MONGODB_URI ||
+  'mongodb+srv://downpricenet_db_user:Donkihot1%40@cluster0.3kpaxom.mongodb.net/matchly?retryWrites=true&w=majority';
+const jwtSecret = process.env.JWT_SECRET || 'secretKey';
 
 app.use(cors());
 app.use(bodyParser.urlencoded({ extended: false }));
@@ -31,9 +35,7 @@ const upload = multer({ storage: multer.memoryStorage() });
 
 // Връзка с MongoDB Atlas
 mongoose
-  .connect(
-    'mongodb+srv://downpricenet_db_user:Donkihot1%40@cluster0.3kpaxom.mongodb.net/matchly?retryWrites=true&w=majority'
-  )
+  .connect(mongoUri)
   .then(() => {
     console.log('Connected to MongoDB');
   })
@@ -47,7 +49,7 @@ const generateToken = (user) => {
     userId: user._id,
     email: user.email,
   };
-  const token = jwt.sign(payload, 'secretKey', { expiresIn: '1d' });
+  const token = jwt.sign(payload, jwtSecret, { expiresIn: '1d' });
   return token;
 };
 
