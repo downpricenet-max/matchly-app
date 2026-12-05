@@ -891,7 +891,9 @@ app.put('/update-profile/:userId', async (req, res) => {
     return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
   }
 });
-
+app.get('/', (req, res) => {
+  res.status(200).json({ status: 'ok', service: 'matchly-api' });
+});
 server.listen(port, '0.0.0.0', () => {
   console.log(`Server is running on port ${port} for all network devices`);
 });
