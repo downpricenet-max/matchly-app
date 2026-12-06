@@ -128,6 +128,50 @@ app.post('/login', async (req, res) => {
   }
 });
 
+function isValidBirthDate(dateInput) {
+  if (!dateInput || typeof dateInput !== 'string') return false;
+
+  const trimmed = dateInput.trim();
+  let day, month, year;
+
+  const dmyMatch = trimmed.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+  const ymdMatch = trimmed.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/);
+
+  if (dmyMatch) {
+    day = Number(dmyMatch[1]);
+    month = Number(dmyMatch[2]);
+    year = Number(dmyMatch[3]);
+  } else if (ymdMatch) {
+    year = Number(ymdMatch[1]);
+    month = Number(ymdMatch[2]);
+    day = Number(ymdMatch[3]);
+  } else {
+    return false;
+  }
+
+  const currentYear = new Date().getFullYear();
+  if (month < 1 || month > 12) return false;
+  if (day < 1 || day > 31) return false;
+  if (year < 1900 || year > currentYear) return false;
+
+  const dateObj = new Date(year, month - 1, day);
+  const realDate =
+    dateObj.getFullYear() === year &&
+    dateObj.getMonth() === month - 1 &&
+    dateObj.getDate() === day;
+
+  if (!realDate) return false;
+
+  const today = new Date();
+  let age = today.getFullYear() - year;
+  const monthDiff = today.getMonth() - (month - 1);
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < day)) {
+    age--;
+  }
+
+  return age >= 18;
+}
+
 // 4. Endpoint за регистрация на нов потребител
 app.post('/register', async (req, res) => {
   try {
@@ -136,6 +180,12 @@ app.post('/register', async (req, res) => {
 
     if (!userData.email || !userData.password) {
       return res.status(400).json({ message: 'Моля, въведете имейл и парола!' });
+    }
+
+    if (!isValidBirthDate(userData.dateOfBirth)) {
+      return res.status(400).json({
+        message: 'Невалидна дата на раждане (или трябва да си навършил 18 години).',
+      });
     }
 
     const existingUser = await User.findOne({ email: userData.email });
