@@ -36,6 +36,10 @@ const userSchema = new Schema({
     type: String,
     required: true,
   },
+  fcmToken: {
+      type: String,
+      default: '',
+    },
   // --- НОВИ ПОЛЕТА ЗА ВИСОЧИНА И РАБОТА ---
   height: {
     type: String,
