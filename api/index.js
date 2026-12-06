@@ -8,9 +8,54 @@ import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
+import admin from 'firebase-admin';
+import { createRequire } from 'module';
 
 import User from './models/user.js';
 import MessageModel from './models/message.js';
+
+const require = createRequire(import.meta.url);
+const serviceAccount = require('./matchly-b3674-firebase-adminsdk-fbsvc-2e6a0f7e51.json');
+
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount),
+});
+
+const sendPushNotification = async ({ senderId, receiverId, messageText }) => {
+  try {
+    if (!receiverId || !messageText) return;
+
+    const [sender, receiver] = await Promise.all([
+      senderId ? User.findById(senderId).select('firstName name') : null,
+      User.findById(receiverId).select('fcmToken'),
+    ]);
+
+    if (!receiver?.fcmToken) return;
+
+    const senderTitle = sender?.firstName || sender?.name || 'Ново съобщение';
+
+    await admin.messaging().send({
+      token: receiver.fcmToken,
+      notification: {
+        title: senderTitle,
+        body: String(messageText),
+      },
+      android: {
+        priority: 'high',
+        notification: {
+          channelId: 'chat_messages',
+          sound: 'default',
+        },
+      },
+      data: {
+        senderId: String(senderId || ''),
+        receiverId: String(receiverId),
+      },
+    });
+  } catch (error) {
+    console.log('Грешка при пращане на FCM известие:', error.message);
+  }
+};
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -52,6 +97,25 @@ const generateToken = (user) => {
   const token = jwt.sign(payload, jwtSecret, { expiresIn: '1d' });
   return token;
 };
+
+// Записване на FCM токен за потребител
+app.post('/save-fcm-token', async (req, res) => {
+  try {
+    const { userId, fcmToken } = req.body;
+    if (!userId || !fcmToken) {
+      return res.status(400).json({ message: 'Липсват userId или fcmToken' });
+    }
+
+    await User.findByIdAndUpdate(userId, {
+      $set: { fcmToken },
+    });
+
+    return res.status(200).json({ message: 'FCM токенът е запазен успешно' });
+  } catch (error) {
+    console.error('Грешка при запис на FCM токен:', error);
+    return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
+  }
+});
 
 // 0. Endpoint за качване на снимка в Cloudinary
 app.post('/upload', upload.single('image'), async (req, res) => {
@@ -128,6 +192,50 @@ app.post('/login', async (req, res) => {
   }
 });
 
+function isValidBirthDate(dateInput) {
+  if (!dateInput || typeof dateInput !== 'string') return false;
+
+  const trimmed = dateInput.trim();
+  let day, month, year;
+
+  const dmyMatch = trimmed.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+  const ymdMatch = trimmed.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/);
+
+  if (dmyMatch) {
+    day = Number(dmyMatch[1]);
+    month = Number(dmyMatch[2]);
+    year = Number(dmyMatch[3]);
+  } else if (ymdMatch) {
+    year = Number(ymdMatch[1]);
+    month = Number(ymdMatch[2]);
+    day = Number(ymdMatch[3]);
+  } else {
+    return false;
+  }
+
+  const currentYear = new Date().getFullYear();
+  if (month < 1 || month > 12) return false;
+  if (day < 1 || day > 31) return false;
+  if (year < 1900 || year > currentYear) return false;
+
+  const dateObj = new Date(year, month - 1, day);
+  const realDate =
+    dateObj.getFullYear() === year &&
+    dateObj.getMonth() === month - 1 &&
+    dateObj.getDate() === day;
+
+  if (!realDate) return false;
+
+  const today = new Date();
+  let age = today.getFullYear() - year;
+  const monthDiff = today.getMonth() - (month - 1);
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < day)) {
+    age--;
+  }
+
+  return age >= 18;
+}
+
 // 4. Endpoint за регистрация на нов потребител
 app.post('/register', async (req, res) => {
   try {
@@ -136,6 +244,12 @@ app.post('/register', async (req, res) => {
 
     if (!userData.email || !userData.password) {
       return res.status(400).json({ message: 'Моля, въведете имейл и парола!' });
+    }
+
+    if (!isValidBirthDate(userData.dateOfBirth)) {
+      return res.status(400).json({
+        message: 'Невалидна дата на раждане (или трябва да си навършил 18 години).',
+      });
     }
 
     const existingUser = await User.findOne({ email: userData.email });
@@ -600,6 +714,7 @@ app.post('/chat/create', async (req, res) => {
         message: messageText,
       });
       await newMessage.save();
+      await sendPushNotification({ senderId, receiverId, messageText });
     }
 
     return res.status(200).json({
@@ -634,6 +749,12 @@ app.post('/messages', async (req, res) => {
     });
 
     await newMessage.save();
+    await sendPushNotification({
+      senderId,
+      receiverId,
+      messageText: finalMessageText,
+    });
+
     return res.status(201).json(newMessage);
   } catch (error) {
     console.log('Error sending message', error);
@@ -672,6 +793,11 @@ io.on('connection', (socket) => {
       });
       const newMessage = new MessageModel({ senderId, receiverId, message });
       await newMessage.save();
+      await sendPushNotification({
+        senderId,
+        receiverId,
+        messageText: message,
+      });
       io.to(receiverId).emit('receiveMessage', newMessage);
     } catch (error) {
       console.log('Error handling socket messages');
@@ -890,6 +1016,10 @@ app.put('/update-profile/:userId', async (req, res) => {
     console.error('Грешка при обновяване на профила:', error);
     return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
   }
+});
+
+app.get('/', (req, res) => {
+  res.status(200).json({ status: 'ok', service: 'matchly-api' });
 });
 
 server.listen(port, '0.0.0.0', () => {
