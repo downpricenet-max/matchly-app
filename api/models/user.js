@@ -1,5 +1,6 @@
-const mongoose = require('mongoose');
-const Schema = mongoose.Schema;
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
 
 // Define the user schema
 const userSchema = new Schema({
@@ -53,10 +54,10 @@ const userSchema = new Schema({
   mood: {
     type: String,
   },
-hometown: {
-  type: String,
-  default: '',
-},
+  hometown: {
+    type: String,
+    default: '',
+  },
   datingPreferences: [
     {
       type: String,
@@ -161,9 +162,9 @@ hometown: {
     type: String,
     default: '',
   },
-}); // <-- Тук липсваше тази затваряща скоба за новата схема
+});
 
 // Create the User model
 const User = mongoose.model('User', userSchema);
 
-module.exports = User;
+export default User;
