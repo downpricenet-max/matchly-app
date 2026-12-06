@@ -15,10 +15,20 @@ import User from './models/user.js';
 import MessageModel from './models/message.js';
 
 const require = createRequire(import.meta.url);
-const serviceAccount = require('./matchly-b3674-firebase-adminsdk-fbsvc-2e6a0f7e51.json');
+
+const getServiceAccount = () => {
+  if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    try {
+      return JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    } catch (err) {
+      throw new Error(`Invalid FIREBASE_SERVICE_ACCOUNT_JSON: ${err.message}`);
+    }
+  }
+  return require('./matchly-b3674-firebase-adminsdk-fbsvc-2e6a0f7e51.json');
+};
 
 admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount),
+  credential: admin.credential.cert(getServiceAccount()),
 });
 
 const sendPushNotification = async ({ senderId, receiverId, messageText }) => {
