@@ -31,6 +31,20 @@ admin.initializeApp({
   credential: admin.credential.cert(getServiceAccount()),
 });
 
+if (
+  process.env.CLOUDINARY_CLOUD_NAME &&
+  process.env.CLOUDINARY_API_KEY &&
+  process.env.CLOUDINARY_API_SECRET
+) {
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+  });
+} else {
+  console.warn('Внимание: Липсват CLOUDINARY_* променливи в средата. Качването на снимки няма да работи.');
+}
+
 const sendPushNotification = async ({ senderId, receiverId, messageText }) => {
   try {
     if (!receiverId || !messageText) return;
@@ -67,12 +81,28 @@ const sendPushNotification = async ({ senderId, receiverId, messageText }) => {
   }
 };
 
+const shuffleArray = (items) => {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+};
+
 const app = express();
 const port = process.env.PORT || 3000;
-const mongoUri =
-  process.env.MONGODB_URI ||
-  'mongodb+srv://downpricenet_db_user:Donkihot1%40@cluster0.3kpaxom.mongodb.net/matchly?retryWrites=true&w=majority';
-const jwtSecret = process.env.JWT_SECRET || 'secretKey';
+const mongoUri = process.env.MONGODB_URI;
+const jwtSecret = process.env.JWT_SECRET;
+
+if (!mongoUri) {
+  console.error('Критична грешка: Липсва MONGODB_URI в променливите на средата (.env / Render).');
+  process.exit(1);
+}
+
+if (!jwtSecret) {
+  console.warn('Внимание: Липсва JWT_SECRET в променливите на средата. Задай силен ключ в .env и Render.');
+}
 
 app.use(cors());
 app.use(bodyParser.urlencoded({ extended: false }));
@@ -104,8 +134,7 @@ const generateToken = (user) => {
     userId: user._id,
     email: user.email,
   };
-  const token = jwt.sign(payload, jwtSecret, { expiresIn: '1d' });
-  return token;
+  return jwt.sign(payload, jwtSecret || 'fallback-dev-secret-change-me', { expiresIn: '7d' });
 };
 
 // Записване на FCM токен за потребител
@@ -181,9 +210,9 @@ app.put('/update-age-range', async (req, res) => {
     if (!updatedUser) {
       return res.status(404).json({ message: 'User not found' });
     }
-    res.status(200).json({ message: 'Age range updated successfully', updatedUser });
+    return res.status(200).json({ message: 'Age range updated successfully', updatedUser });
   } catch (error) {
-    res.status(500).json({ message: 'Internal server error', error });
+    return res.status(500).json({ message: 'Internal server error', error });
   }
 });
 
@@ -268,12 +297,10 @@ app.post('/register', async (req, res) => {
     }
 
     const newUser = new User(userData);
-    console.log('База данни:', mongoose.connection.name, 'Колекция:', User.collection.name);
     await newUser.save();
 
     const token = generateToken(newUser);
 
-    console.log('Успешна регистрация за потребител:', newUser._id);
     return res.status(201).json({
       message: 'Регистрацията е успешна!',
       token,
@@ -354,7 +381,7 @@ app.get('/matches', async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    let filter = { _id: { $ne: userId } };
+    const filter = { _id: { $ne: userId } };
     if (user.gender === 'Men') filter.gender = 'Women';
     else if (user.gender === 'Women') filter.gender = 'Men';
 
@@ -362,29 +389,22 @@ app.get('/matches', async (req, res) => {
       filter.age = { $gte: user.ageRange.min, $lte: user.ageRange.max };
     }
 
-    const currentUser = await User.findById(userId)
-      .populate('matches', '_id')
-      .populate('likedProfiles', '_id');
+    const friendIds = (user.matches || []).map((id) => id.toString());
+    const crushIds = (user.likedProfiles || []).map((id) => id.toString());
+    const blockedIds = (user.blockedUsers || []).map((id) => id.toString());
 
-    const friendIds = (currentUser.matches || []).map((f) => f._id.toString());
-    const crushIds = (currentUser.likedProfiles || []).map((c) => c._id.toString());
-    const blockedIds = (currentUser.blockedUsers || []).map((b) => b.toString());
-
-    const excludeIds = Array.from(new Set([userId, ...friendIds, ...crushIds, ...blockedIds]));
+    const excludeIds = Array.from(new Set([String(userId), ...friendIds, ...crushIds, ...blockedIds]));
 
     const today = new Date().toDateString();
-    let dailyMatches = user.dailyMatches || [];
-    let lastDate = user.lastMatchDate;
-
-    let dailyMatchesStr = dailyMatches.map((id) => id.toString());
+    const lastDate = user.lastMatchDate;
+    let dailyMatchesStr = (user.dailyMatches || []).map((id) => id.toString());
 
     if (lastDate !== today || dailyMatchesStr.length === 0) {
       const availableMatches = await User.find(filter)
         .where('_id')
         .nin(excludeIds);
 
-      const shuffled = availableMatches.sort(() => 0.5 - Math.random());
-
+      const shuffled = shuffleArray(availableMatches);
       dailyMatchesStr = shuffled.slice(0, 3).map((m) => m._id.toString());
 
       await User.findByIdAndUpdate(userId, {
@@ -397,17 +417,6 @@ app.get('/matches', async (req, res) => {
 
     const activeDailyMatches = dailyMatchesStr.filter((id) => !excludeIds.includes(id));
     const matches = await User.find({ _id: { $in: activeDailyMatches } });
-
-    console.log(
-      'MATCHES -> DB:',
-      mongoose.connection.name,
-      '| User gender:',
-      user.gender,
-      '| Filter:',
-      filter,
-      '| Daily count:',
-      matches.length
-    );
 
     return res.status(200).json({
       matches,
@@ -444,8 +453,8 @@ app.post('/matches/extra/reset', async (req, res) => {
     existingMessages.forEach((msg) => {
       const sId = msg.senderId ? msg.senderId.toString() : '';
       const rId = msg.receiverId ? msg.receiverId.toString() : '';
-      if (sId && sId !== userId.toString()) chatPartnerIds.add(sId);
-      if (rId && rId !== userId.toString()) chatPartnerIds.add(rId);
+      if (sId && sId !== String(userId)) chatPartnerIds.add(sId);
+      if (rId && rId !== String(userId)) chatPartnerIds.add(rId);
     });
 
     const keptExtraIds = (currentUser.extraMatches || [])
@@ -491,8 +500,8 @@ app.get('/matches/extra', async (req, res) => {
     existingMessages.forEach((msg) => {
       const sId = msg.senderId ? msg.senderId.toString() : '';
       const rId = msg.receiverId ? msg.receiverId.toString() : '';
-      if (sId && sId !== userId.toString()) chatPartnerIds.add(sId);
-      if (rId && rId !== userId.toString()) chatPartnerIds.add(rId);
+      if (sId && sId !== String(userId)) chatPartnerIds.add(sId);
+      if (rId && rId !== String(userId)) chatPartnerIds.add(rId);
     });
 
     if (currentUser.extraCooldownEndTime && now >= Number(currentUser.extraCooldownEndTime)) {
@@ -517,7 +526,7 @@ app.get('/matches/extra', async (req, res) => {
       });
     }
 
-    let filter = { _id: { $ne: userId } };
+    const filter = { _id: { $ne: userId } };
     if (currentUser.gender === 'Men') filter.gender = 'Women';
     else if (currentUser.gender === 'Women') filter.gender = 'Men';
 
@@ -528,7 +537,7 @@ app.get('/matches/extra', async (req, res) => {
 
     const strictExcludeIds = Array.from(
       new Set([
-        userId.toString(),
+        String(userId),
         ...friendIds,
         ...crushIds,
         ...blockedIds,
@@ -549,7 +558,7 @@ app.get('/matches/extra', async (req, res) => {
     } else {
       const allGenderCandidates = await User.find(filter);
       const hardBlockedSet = new Set([
-        userId.toString(),
+        String(userId),
         ...blockedIds,
         ...Array.from(chatPartnerIds),
       ]);
@@ -631,7 +640,12 @@ app.get('/received-likes/:userId', async (req, res) => {
     const likes = await User.findById(userId)
       .populate('receivedLikes.userId', 'firstName imageUrls prompts')
       .select('receivedLikes');
-    return res.status(200).json({ receivedLikes: likes.receivedLikes });
+
+    if (!likes) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    return res.status(200).json({ receivedLikes: likes.receivedLikes || [] });
   } catch (error) {
     return res.status(500).json({ message: 'Internal server error' });
   }
@@ -665,7 +679,7 @@ app.get('/get-matches/:userId', async (req, res) => {
     if (!user) return res.status(404).json({ message: 'User not found' });
 
     const matchesWithDetails = await Promise.all(
-      user.matches.map(async (match) => {
+      (user.matches || []).map(async (match) => {
         const lastMsg = await MessageModel.findOne({
           $or: [
             { senderId: userId, receiverId: match._id },
@@ -687,7 +701,7 @@ app.get('/get-matches/:userId', async (req, res) => {
           lastMessage: lastMsg ? lastMsg.message : null,
           lastSenderId: lastMsg ? lastMsg.senderId.toString() : null,
           lastMessageAt: lastTime,
-          messagesCount: messagesCount,
+          messagesCount,
         };
       })
     );
@@ -904,7 +918,7 @@ app.get('/zitora-profiles', async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    let filter = { _id: { $ne: userId } };
+    const filter = { _id: { $ne: userId } };
     if (currentUser.gender === 'Men') filter.gender = 'Women';
     else if (currentUser.gender === 'Women') filter.gender = 'Men';
 
@@ -912,23 +926,9 @@ app.get('/zitora-profiles', async (req, res) => {
     const crushIds = (currentUser.likedProfiles || []).map((id) => id.toString());
     const blockedIds = (currentUser.blockedUsers || []).map((id) => id.toString());
 
-    const excludeIds = Array.from(new Set([userId, ...friendIds, ...crushIds, ...blockedIds]));
+    const excludeIds = Array.from(new Set([String(userId), ...friendIds, ...crushIds, ...blockedIds]));
 
     const profiles = await User.find(filter).where('_id').nin(excludeIds);
-    const totalUsers = await User.countDocuments();
-
-    console.log(
-      'ZITORA -> DB:',
-      mongoose.connection.name,
-      '| Total users:',
-      totalUsers,
-      '| User gender:',
-      currentUser.gender,
-      '| Filter:',
-      filter,
-      '| Found:',
-      profiles.length
-    );
 
     return res.status(200).json({ profiles });
   } catch (error) {
@@ -948,7 +948,7 @@ app.post('/zitora-toss', async (req, res) => {
 
     const today = new Date().toDateString();
     let tossCount = currentUser.zitoraTossCount || 0;
-    let lastTossDate = currentUser.lastZitoraTossDate;
+    const lastTossDate = currentUser.lastZitoraTossDate;
 
     if (lastTossDate !== today) {
       tossCount = 0;
