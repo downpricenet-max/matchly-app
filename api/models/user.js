@@ -40,6 +40,10 @@ const userSchema = new Schema({
       type: String,
       default: '',
     },
+    extraCooldownEndTime: {
+      type: Number,
+      default: null,
+    },
   // --- НОВИ ПОЛЕТА ЗА ВИСОЧИНА И РАБОТА ---
   height: {
     type: String,
