@@ -37,22 +37,10 @@ const userSchema = new Schema({
     required: true,
   },
   fcmToken: {
-      type: String,
-      default: '',
-    },
-    extraMatchesUnlocked: {
-        type: Number,
-        default: 0,
-      },
-      lastExtraMatchDate: {
-        type: String,
-        default: '',
-      },
-      extraCooldownEndTime: {
-        type: Number,
-        default: null,
-      },
-resetPasswordCode: {
+    type: String,
+    default: '',
+  },
+  resetPasswordCode: {
     type: String,
     default: '',
   },
@@ -167,6 +155,16 @@ resetPasswordCode: {
     type: String,
     default: '',
   },
+  extraCooldownEndTime: {
+    type: Number,
+    default: null,
+  },
+  extraMatches: [
+    {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
+  ],
   dailyMatches: [
     {
       type: mongoose.Schema.Types.ObjectId,
