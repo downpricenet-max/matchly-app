@@ -188,16 +188,30 @@ app.post('/upload', upload.single('image'), async (req, res) => {
 app.get('/users/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
-    const user = await User.findById(userId);
+    let user = await User.findById(userId);
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
+
+    const today = new Date().toDateString();
+    if (user.lastZitoraTossDate !== today && (user.zitoraTossCount || 0) !== 0) {
+      user = await User.findByIdAndUpdate(
+        userId,
+        {
+          $set: {
+            zitoraTossCount: 0,
+            lastZitoraTossDate: today,
+          },
+        },
+        { new: true }
+      );
+    }
+
     return res.status(200).json({ user });
   } catch (error) {
     return res.status(500).json({ message: 'Error fetching the user details' });
   }
 });
-
 // 2. Endpoint за обновяване на възрастов диапазон
 app.put('/update-age-range', async (req, res) => {
   try {
@@ -429,7 +443,7 @@ app.get('/matches', async (req, res) => {
   }
 });
 
-// 6. Extra matches endpoint (Лимит 5 на 4 часа)
+// 6. Extra matches endpoint (Лимит 5 на 4 часа — само за допълнителните предложения)
 const EXTRA_LIMIT = 5;
 const EXTRA_COOLDOWN_MS = 4 * 60 * 60 * 1000;
 
@@ -445,6 +459,7 @@ app.post('/matches/extra/reset', async (req, res) => {
       {
         $set: {
           extraMatchesUnlocked: 0,
+          extraMatches: [],
           extraCooldownEndTime: null,
         },
       },
@@ -456,8 +471,9 @@ app.post('/matches/extra/reset', async (req, res) => {
     }
 
     return res.status(200).json({
-      message: 'Бонус предложенията са нулирани към 0/5.',
+      message: 'Допълнителните предложения са нулирани към 0/5.',
       extraMatchesUnlocked: 0,
+      extraCooldownEndTime: null,
     });
   } catch (error) {
     console.error('Грешка в /matches/extra/reset:', error);
@@ -481,19 +497,22 @@ app.get('/matches/extra', async (req, res) => {
     let extraUnlocked = currentUser.extraMatchesUnlocked || 0;
     let currentExtraIds = (currentUser.extraMatches || []).map((id) => id.toString());
 
-    // Ако кулдаунът е изтекъл ИЛИ броячът е >= 5 без зададен кулдаун, зануляваме чисто
-    const cooldownExpired =
-      currentUser.extraCooldownEndTime && now >= Number(currentUser.extraCooldownEndTime);
-    const stuckAtLimitWithoutCooldown =
-      extraUnlocked >= EXTRA_LIMIT && !currentUser.extraCooldownEndTime;
+    const cooldownEnd = currentUser.extraCooldownEndTime
+      ? Number(currentUser.extraCooldownEndTime)
+      : null;
+
+    const cooldownExpired = cooldownEnd && !Number.isNaN(cooldownEnd) && now >= cooldownEnd;
+    const stuckAtLimitWithoutCooldown = extraUnlocked >= EXTRA_LIMIT && !cooldownEnd;
 
     if (cooldownExpired || stuckAtLimitWithoutCooldown) {
       extraUnlocked = 0;
+      currentExtraIds = [];
       currentUser = await User.findByIdAndUpdate(
         userId,
         {
           $set: {
             extraMatchesUnlocked: 0,
+            extraMatches: [],
             extraCooldownEndTime: null,
           },
         },
@@ -510,7 +529,9 @@ app.get('/matches/extra', async (req, res) => {
 
     if (extraUnlocked >= EXTRA_LIMIT) {
       return res.status(400).json({
-        message: `Достигнат е максималният лимит от ${EXTRA_LIMIT} допълнителни профила за 4 часа!`,
+        message: `Използвахте всичките ${EXTRA_LIMIT} допълнителни предложения. Ще имате право на още ${EXTRA_LIMIT} след 4 часа!`,
+        extraMatchesUnlocked: extraUnlocked,
+        extraCooldownEndTime: currentUser.extraCooldownEndTime,
       });
     }
 
@@ -566,18 +587,21 @@ app.get('/matches/extra', async (req, res) => {
     }
 
     if (!extraMatch) {
-      return res.status(200).json({ matches: [], extraMatchesUnlocked: extraUnlocked });
+      return res.status(200).json({
+        matches: [],
+        extraMatchesUnlocked: extraUnlocked,
+        extraCooldownEndTime: currentUser.extraCooldownEndTime || null,
+      });
     }
 
     const nextCount = extraUnlocked + 1;
+    const nextCooldownEndTime = nextCount >= EXTRA_LIMIT ? now + EXTRA_COOLDOWN_MS : null;
+
     const setFields = {
       extraMatchesUnlocked: nextCount,
       lastExtraMatchDate: new Date().toDateString(),
+      extraCooldownEndTime: nextCooldownEndTime,
     };
-
-    if (nextCount >= EXTRA_LIMIT) {
-      setFields.extraCooldownEndTime = now + EXTRA_COOLDOWN_MS;
-    }
 
     const updatedUser = await User.findByIdAndUpdate(
       userId,
@@ -593,6 +617,7 @@ app.get('/matches/extra', async (req, res) => {
     return res.status(200).json({
       matches: [extraMatch],
       extraMatchesUnlocked: updatedUser.extraMatchesUnlocked,
+      extraCooldownEndTime: updatedUser.extraCooldownEndTime,
     });
   } catch (error) {
     console.error('Грешка в /matches/extra:', error);
