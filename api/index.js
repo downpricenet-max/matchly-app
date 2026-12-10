@@ -188,16 +188,30 @@ app.post('/upload', upload.single('image'), async (req, res) => {
 app.get('/users/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
-    const user = await User.findById(userId);
+    let user = await User.findById(userId);
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
+
+    const today = new Date().toDateString();
+    if (user.lastZitoraTossDate !== today && (user.zitoraTossCount || 0) !== 0) {
+      user = await User.findByIdAndUpdate(
+        userId,
+        {
+          $set: {
+            zitoraTossCount: 0,
+            lastZitoraTossDate: today,
+          },
+        },
+        { new: true }
+      );
+    }
+
     return res.status(200).json({ user });
   } catch (error) {
     return res.status(500).json({ message: 'Error fetching the user details' });
   }
 });
-
 // 2. Endpoint за обновяване на възрастов диапазон
 app.put('/update-age-range', async (req, res) => {
   try {
@@ -429,7 +443,7 @@ app.get('/matches', async (req, res) => {
   }
 });
 
-// 6. Extra matches endpoint (Лимит 5 на 4 часа, като при нулиране остават само тези с чат)
+// 6. Extra matches endpoint (Лимит 5 на 4 часа — само за допълнителните предложения)
 const EXTRA_LIMIT = 5;
 const EXTRA_COOLDOWN_MS = 4 * 60 * 60 * 1000;
 
@@ -440,36 +454,27 @@ app.post('/matches/extra/reset', async (req, res) => {
       return res.status(400).json({ message: 'Липсва userId' });
     }
 
-    const currentUser = await User.findById(userId);
-    if (!currentUser) {
+    const updatedUser = await User.findByIdAndUpdate(
+      userId,
+      {
+        $set: {
+          extraMatchesUnlocked: 0,
+          extraMatches: [],
+          extraCooldownEndTime: null,
+        },
+      },
+      { new: true }
+    );
+
+    if (!updatedUser) {
       return res.status(404).json({ message: 'Потребителят не е намерен' });
     }
 
-    const existingMessages = await MessageModel.find({
-      $or: [{ senderId: userId }, { receiverId: userId }],
-    }).select('senderId receiverId');
-
-    const chatPartnerIds = new Set();
-    existingMessages.forEach((msg) => {
-      const sId = msg.senderId ? msg.senderId.toString() : '';
-      const rId = msg.receiverId ? msg.receiverId.toString() : '';
-      if (sId && sId !== String(userId)) chatPartnerIds.add(sId);
-      if (rId && rId !== String(userId)) chatPartnerIds.add(rId);
+    return res.status(200).json({
+      message: 'Допълнителните предложения са нулирани към 0/5.',
+      extraMatchesUnlocked: 0,
+      extraCooldownEndTime: null,
     });
-
-    const keptExtraIds = (currentUser.extraMatches || [])
-      .map((id) => id.toString())
-      .filter((id) => chatPartnerIds.has(id));
-
-    await User.findByIdAndUpdate(userId, {
-      $set: {
-        extraMatchesUnlocked: 0,
-        extraMatches: keptExtraIds,
-        extraCooldownEndTime: null,
-      },
-    });
-
-    return res.status(200).json({ message: 'Бонус предложенията са нулирани към 0/5.' });
   } catch (error) {
     console.error('Грешка в /matches/extra/reset:', error);
     return res.status(500).json({ message: 'Server error', error: error.message });
@@ -492,27 +497,22 @@ app.get('/matches/extra', async (req, res) => {
     let extraUnlocked = currentUser.extraMatchesUnlocked || 0;
     let currentExtraIds = (currentUser.extraMatches || []).map((id) => id.toString());
 
-    const existingMessages = await MessageModel.find({
-      $or: [{ senderId: userId }, { receiverId: userId }],
-    }).select('senderId receiverId');
+    const cooldownEnd = currentUser.extraCooldownEndTime
+      ? Number(currentUser.extraCooldownEndTime)
+      : null;
 
-    const chatPartnerIds = new Set();
-    existingMessages.forEach((msg) => {
-      const sId = msg.senderId ? msg.senderId.toString() : '';
-      const rId = msg.receiverId ? msg.receiverId.toString() : '';
-      if (sId && sId !== String(userId)) chatPartnerIds.add(sId);
-      if (rId && rId !== String(userId)) chatPartnerIds.add(rId);
-    });
+    const cooldownExpired = cooldownEnd && !Number.isNaN(cooldownEnd) && now >= cooldownEnd;
+    const stuckAtLimitWithoutCooldown = extraUnlocked >= EXTRA_LIMIT && !cooldownEnd;
 
-    if (currentUser.extraCooldownEndTime && now >= Number(currentUser.extraCooldownEndTime)) {
+    if (cooldownExpired || stuckAtLimitWithoutCooldown) {
       extraUnlocked = 0;
-      currentExtraIds = currentExtraIds.filter((id) => chatPartnerIds.has(id));
+      currentExtraIds = [];
       currentUser = await User.findByIdAndUpdate(
         userId,
         {
           $set: {
             extraMatchesUnlocked: 0,
-            extraMatches: currentExtraIds,
+            extraMatches: [],
             extraCooldownEndTime: null,
           },
         },
@@ -520,13 +520,24 @@ app.get('/matches/extra', async (req, res) => {
       );
     }
 
-    if (extraUnlocked >= EXTRA_LIMIT) {
-      return res.status(400).json({
-        message: `Достигнат е максималният лимит от ${EXTRA_LIMIT} допълнителни профила за 4 часа!`,
-      });
-    }
+    console.log('EXTRA CHECK ->', {
+      userId: String(userId),
+      extraUnlocked,
+      extraCooldownEndTime: currentUser.extraCooldownEndTime,
+      now,
+    });
 
-    const filter = { _id: { $ne: userId } };
+    if (extraUnlocked >= EXTRA_LIMIT) {
+          return res.status(200).json({
+            matches: [],
+            limitReached: true,
+            message: `Използвахте всичките ${EXTRA_LIMIT} допълнителни предложения. Ще имате право на още ${EXTRA_LIMIT} след 4 часа!`,
+            extraMatchesUnlocked: extraUnlocked,
+            extraCooldownEndTime: currentUser.extraCooldownEndTime || null,
+          });
+        }
+
+    let filter = { _id: { $ne: userId } };
     if (currentUser.gender === 'Men') filter.gender = 'Women';
     else if (currentUser.gender === 'Women') filter.gender = 'Men';
 
@@ -537,13 +548,12 @@ app.get('/matches/extra', async (req, res) => {
 
     const strictExcludeIds = Array.from(
       new Set([
-        String(userId),
+        userId.toString(),
         ...friendIds,
         ...crushIds,
         ...blockedIds,
         ...dailyMatchIds,
         ...currentExtraIds,
-        ...Array.from(chatPartnerIds),
       ])
     );
 
@@ -557,11 +567,7 @@ app.get('/matches/extra', async (req, res) => {
       extraMatch = strictCandidates[Math.floor(Math.random() * strictCandidates.length)];
     } else {
       const allGenderCandidates = await User.find(filter);
-      const hardBlockedSet = new Set([
-        String(userId),
-        ...blockedIds,
-        ...Array.from(chatPartnerIds),
-      ]);
+      const hardBlockedSet = new Set([userId.toString(), ...blockedIds]);
       const dailySet = new Set(dailyMatchIds);
       const extraSet = new Set(currentExtraIds);
 
@@ -583,18 +589,21 @@ app.get('/matches/extra', async (req, res) => {
     }
 
     if (!extraMatch) {
-      return res.status(200).json({ matches: [], extraMatchesUnlocked: extraUnlocked });
+      return res.status(200).json({
+        matches: [],
+        extraMatchesUnlocked: extraUnlocked,
+        extraCooldownEndTime: currentUser.extraCooldownEndTime || null,
+      });
     }
 
     const nextCount = extraUnlocked + 1;
+    const nextCooldownEndTime = nextCount >= EXTRA_LIMIT ? now + EXTRA_COOLDOWN_MS : null;
+
     const setFields = {
       extraMatchesUnlocked: nextCount,
       lastExtraMatchDate: new Date().toDateString(),
+      extraCooldownEndTime: nextCooldownEndTime,
     };
-
-    if (nextCount >= EXTRA_LIMIT) {
-      setFields.extraCooldownEndTime = now + EXTRA_COOLDOWN_MS;
-    }
 
     const updatedUser = await User.findByIdAndUpdate(
       userId,
@@ -610,6 +619,7 @@ app.get('/matches/extra', async (req, res) => {
     return res.status(200).json({
       matches: [extraMatch],
       extraMatchesUnlocked: updatedUser.extraMatchesUnlocked,
+      extraCooldownEndTime: updatedUser.extraCooldownEndTime,
     });
   } catch (error) {
     console.error('Грешка в /matches/extra:', error);
@@ -632,7 +642,39 @@ app.post('/like-profile', async (req, res) => {
     return res.status(500).json({ message: 'Internal server error' });
   }
 });
+// Тестова търсачка по име (за лесно намиране и тест на чата)
+app.get('/search-users', async (req, res) => {
+  try {
+    const { q, userId } = req.query;
+    const queryText = String(q || '').trim();
 
+    if (!queryText) {
+      return res.status(200).json({ users: [] });
+    }
+
+    const escaped = queryText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escaped, 'i');
+
+    const filter = {
+      $or: [{ firstName: regex }, { name: regex }],
+    };
+
+    if (userId) {
+      const currentUser = await User.findById(userId).select('blockedUsers');
+      const blockedIds = (currentUser?.blockedUsers || []).map((id) => id.toString());
+      filter._id = { $nin: [String(userId), ...blockedIds] };
+    }
+
+    const users = await User.find(filter)
+      .select('_id firstName name age hometown gender imageUrls')
+      .limit(15);
+
+    return res.status(200).json({ users });
+  } catch (error) {
+    console.error('Грешка в /search-users:', error);
+    return res.status(500).json({ message: 'Server error', error: error.message });
+  }
+});
 // 8. Received likes
 app.get('/received-likes/:userId', async (req, res) => {
   try {
