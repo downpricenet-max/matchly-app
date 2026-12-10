@@ -91,6 +91,23 @@ const shuffleArray = (items) => {
   return arr;
 };
 
+const buildGenderPreferenceFilter = (user) => {
+  const prefs = Array.isArray(user?.datingPreferences)
+    ? user.datingPreferences.filter(Boolean)
+    : [];
+
+  if (prefs.length > 0) {
+    if (prefs.includes('Everyone')) {
+      return {};
+    }
+    return { gender: { $in: prefs } };
+  }
+
+  if (user?.gender === 'Men') return { gender: 'Women' };
+  if (user?.gender === 'Women') return { gender: 'Men' };
+  return {};
+};
+
 const app = express();
 const port = process.env.PORT || 3000;
 const mongoUri = process.env.MONGODB_URI;
@@ -213,6 +230,7 @@ app.get('/users/:userId', async (req, res) => {
     return res.status(500).json({ message: 'Error fetching the user details' });
   }
 });
+
 // 2. Endpoint за обновяване на възрастов диапазон
 app.put('/update-age-range', async (req, res) => {
   try {
@@ -230,6 +248,7 @@ app.put('/update-age-range', async (req, res) => {
     return res.status(500).json({ message: 'Internal server error', error });
   }
 });
+
 const mailTransporter =
   process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
     ? nodemailer.createTransport({
@@ -252,7 +271,6 @@ app.post('/forgot-password', async (req, res) => {
     }
 
     const user = await User.findOne({ email });
-    // За сигурност връщаме успешен отговор дори да няма такъв имейл
     if (!user) {
       return res.status(200).json({
         message: 'Ако съществува акаунт с този имейл, изпратихме код за възстановяване.',
@@ -267,20 +285,25 @@ app.post('/forgot-password', async (req, res) => {
     await user.save();
 
     if (mailTransporter) {
-      await mailTransporter.sendMail({
-        from: process.env.MAIL_FROM || process.env.SMTP_USER,
-        to: user.email,
-        subject: 'Код за възстановяване на парола — matchly',
-        text: `Вашият код за смяна на паролата в matchly е: ${code}\nКодът е валиден 15 минути.`,
-        html: `
-          <div style="font-family: Arial, sans-serif; line-height: 1.5;">
-            <h2>Възстановяване на парола — matchly</h2>
-            <p>Вашият код за потвърждение е:</p>
-            <p style="font-size: 24px; font-weight: bold; letter-spacing: 4px;">${code}</p>
-            <p>Кодът е валиден 15 минути. Ако не сте заявявали смяна на парола, игнорирайте това съобщение.</p>
-          </div>
-        `,
-      });
+      try {
+        await mailTransporter.sendMail({
+          from: process.env.MAIL_FROM || process.env.SMTP_USER,
+          to: user.email,
+          subject: 'Код за възстановяване на парола — matchly',
+          text: `Вашият код за смяна на паролата в matchly е: ${code}\nКодът е валиден 15 минути.`,
+          html: `
+            <div style="font-family: Arial, sans-serif; line-height: 1.5;">
+              <h2>Възстановяване на парола — matchly</h2>
+              <p>Вашият код за потвърждение е:</p>
+              <p style="font-size: 24px; font-weight: bold; letter-spacing: 4px;">${code}</p>
+              <p>Кодът е валиден 15 минути. Ако не сте заявявали смяна на парола, игнорирайте това съобщение.</p>
+            </div>
+          `,
+        });
+      } catch (mailErr) {
+        console.error('SMTP грешка при изпращане на имейл:', mailErr.message);
+        console.log(`[DEV FALLBACK] Reset code for ${user.email}: ${code}`);
+      }
     } else {
       console.log(`[DEV] Reset code for ${user.email}: ${code}`);
     }
@@ -339,6 +362,7 @@ app.post('/reset-password', async (req, res) => {
     return res.status(500).json({ message: 'Грешка при смяна на паролата.' });
   }
 });
+
 // 3. Login endpoint
 app.post('/login', async (req, res) => {
   try {
@@ -504,9 +528,7 @@ app.get('/matches', async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    const filter = { _id: { $ne: userId } };
-    if (user.gender === 'Men') filter.gender = 'Women';
-    else if (user.gender === 'Women') filter.gender = 'Men';
+    const filter = { _id: { $ne: userId }, ...buildGenderPreferenceFilter(user) };
 
     if (user.ageRange && user.ageRange.min && user.ageRange.max) {
       filter.age = { $gte: user.ageRange.min, $lte: user.ageRange.max };
@@ -637,18 +659,16 @@ app.get('/matches/extra', async (req, res) => {
     });
 
     if (extraUnlocked >= EXTRA_LIMIT) {
-          return res.status(200).json({
-            matches: [],
-            limitReached: true,
-            message: `Използвахте всичките ${EXTRA_LIMIT} допълнителни предложения. Ще имате право на още ${EXTRA_LIMIT} след 4 часа!`,
-            extraMatchesUnlocked: extraUnlocked,
-            extraCooldownEndTime: currentUser.extraCooldownEndTime || null,
-          });
-        }
+      return res.status(200).json({
+        matches: [],
+        limitReached: true,
+        message: `Използвахте всичките ${EXTRA_LIMIT} допълнителни предложения. Ще имате право на още ${EXTRA_LIMIT} след 4 часа!`,
+        extraMatchesUnlocked: extraUnlocked,
+        extraCooldownEndTime: currentUser.extraCooldownEndTime || null,
+      });
+    }
 
-    let filter = { _id: { $ne: userId } };
-    if (currentUser.gender === 'Men') filter.gender = 'Women';
-    else if (currentUser.gender === 'Women') filter.gender = 'Men';
+    const filter = { _id: { $ne: userId }, ...buildGenderPreferenceFilter(currentUser) };
 
     const friendIds = (currentUser.matches || []).map((id) => id.toString());
     const crushIds = (currentUser.likedProfiles || []).map((id) => id.toString());
@@ -751,6 +771,7 @@ app.post('/like-profile', async (req, res) => {
     return res.status(500).json({ message: 'Internal server error' });
   }
 });
+
 // Тестова търсачка по име (за лесно намиране и тест на чата)
 app.get('/search-users', async (req, res) => {
   try {
@@ -784,6 +805,7 @@ app.get('/search-users', async (req, res) => {
     return res.status(500).json({ message: 'Server error', error: error.message });
   }
 });
+
 // 8. Received likes
 app.get('/received-likes/:userId', async (req, res) => {
   try {
@@ -1069,9 +1091,7 @@ app.get('/zitora-profiles', async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    const filter = { _id: { $ne: userId } };
-    if (currentUser.gender === 'Men') filter.gender = 'Women';
-    else if (currentUser.gender === 'Women') filter.gender = 'Men';
+    const filter = { _id: { $ne: userId }, ...buildGenderPreferenceFilter(currentUser) };
 
     const friendIds = (currentUser.matches || []).map((id) => id.toString());
     const crushIds = (currentUser.likedProfiles || []).map((id) => id.toString());
@@ -1142,6 +1162,7 @@ app.put('/update-profile/:userId', async (req, res) => {
       occupation,
       interests,
       lookingFor,
+      datingPreferences,
       mood,
       prompts,
     } = req.body;
@@ -1156,6 +1177,11 @@ app.put('/update-profile/:userId', async (req, res) => {
     if (occupation !== undefined) updateData.occupation = occupation;
     if (interests !== undefined) updateData.interests = interests;
     if (lookingFor !== undefined) updateData.lookingFor = lookingFor;
+    if (datingPreferences !== undefined) {
+      updateData.datingPreferences = datingPreferences;
+      updateData.dailyMatches = [];
+      updateData.lastMatchDate = '';
+    }
     if (mood !== undefined) updateData.mood = mood;
     if (prompts !== undefined) updateData.prompts = prompts;
 
@@ -1186,3 +1212,6 @@ app.get('/', (req, res) => {
 server.listen(port, '0.0.0.0', () => {
   console.log(`Server is running on port ${port} for all network devices`);
 });
+```[cite: 9]
+
+Като рестартираш сървъра и тестваш, кажи дали смяната на предпочитанията и „Забравена парола“ работят както очакваш.
