@@ -52,7 +52,14 @@ const userSchema = new Schema({
         type: Number,
         default: null,
       },
-
+resetPasswordCode: {
+    type: String,
+    default: '',
+  },
+  resetPasswordExpires: {
+    type: Date,
+    default: null,
+  },
   // --- НОВИ ПОЛЕТА ЗА ВИСОЧИНА И РАБОТА ---
   height: {
     type: String,
