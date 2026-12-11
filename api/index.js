@@ -1,3 +1,4 @@
+
 import 'dotenv/config';
 import express from 'express';
 import bodyParser from 'body-parser';
@@ -873,6 +874,7 @@ app.get('/get-matches/:userId', async (req, res) => {
           ...match._doc,
           lastMessage: lastMsg ? lastMsg.message : null,
           lastSenderId: lastMsg ? lastMsg.senderId.toString() : null,
+          lastMessageStatus: lastMsg?.status || 'sent',
           lastMessageAt: lastTime,
           messagesCount,
         };
@@ -909,6 +911,7 @@ app.post('/chat/create', async (req, res) => {
         senderId,
         receiverId,
         message: messageText,
+        status: 'sent',
       });
       await newMessage.save();
       await sendPushNotification({ senderId, receiverId, messageText });
@@ -943,6 +946,7 @@ app.post('/messages', async (req, res) => {
       message: finalMessageText,
       chatId,
       messageType,
+      status: 'sent',
     });
 
     await newMessage.save();
@@ -951,6 +955,8 @@ app.post('/messages', async (req, res) => {
       receiverId,
       messageText: finalMessageText,
     });
+
+    io.to(receiverId.toString()).emit('receiveMessage', newMessage);
 
     return res.status(201).json(newMessage);
   } catch (error) {
@@ -975,9 +981,37 @@ app.get('/messages', async (req, res) => {
   }
 });
 
+// 13b. Маркиране на съобщенията като прочетени
+app.put('/messages/read', async (req, res) => {
+  try {
+    const { senderId, receiverId } = req.body;
+    if (!senderId || !receiverId) {
+      return res.status(400).json({ message: 'Липсват senderId или receiverId' });
+    }
+
+    await MessageModel.updateMany(
+      { senderId: receiverId, receiverId: senderId, status: { $ne: 'read' } },
+      { $set: { status: 'read' } }
+    );
+
+    io.to(receiverId.toString()).emit('messagesRead', { readerId: senderId });
+
+    return res.status(200).json({ success: true });
+  } catch (error) {
+    console.error('Грешка при маркиране като прочетено:', error);
+    return res.status(500).json({ message: 'Грешка на сървъра' });
+  }
+});
+
 // Socket.IO
 io.on('connection', (socket) => {
   console.log('a user is connected');
+
+  socket.on('join', (userId) => {
+    if (userId) {
+      socket.join(userId.toString());
+    }
+  });
 
   socket.on('sendMessage', async (data) => {
     try {
@@ -988,16 +1022,42 @@ io.on('connection', (socket) => {
       await User.findByIdAndUpdate(receiverId, {
         $addToSet: { matches: senderId },
       });
-      const newMessage = new MessageModel({ senderId, receiverId, message });
+
+      const newMessage = new MessageModel({
+        senderId,
+        receiverId,
+        message,
+        status: 'sent',
+      });
       await newMessage.save();
+
       await sendPushNotification({
         senderId,
         receiverId,
         messageText: message,
       });
-      io.to(receiverId).emit('receiveMessage', newMessage);
+
+      io.to(receiverId.toString()).emit('receiveMessage', newMessage);
+      socket.emit('messageSentAck', {
+        tempId: data.tempId,
+        messageId: newMessage._id,
+        status: 'sent',
+      });
     } catch (error) {
-      console.log('Error handling socket messages');
+      console.log('Error handling socket messages:', error);
+    }
+  });
+
+  socket.on('markAsRead', async ({ senderId, receiverId }) => {
+    try {
+      if (!senderId || !receiverId) return;
+      await MessageModel.updateMany(
+        { senderId: receiverId, receiverId: senderId, status: { $ne: 'read' } },
+        { $set: { status: 'read' } }
+      );
+      io.to(receiverId.toString()).emit('messagesRead', { readerId: senderId });
+    } catch (error) {
+      console.error('Socket markAsRead error:', error);
     }
   });
 
@@ -1212,6 +1272,3 @@ app.get('/', (req, res) => {
 server.listen(port, '0.0.0.0', () => {
   console.log(`Server is running on port ${port} for all network devices`);
 });
-```[cite: 9]
-
-Като рестартираш сървъра и тестваш, кажи дали смяната на предпочитанията и „Забравена парола“ работят както очакваш.
