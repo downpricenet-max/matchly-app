@@ -806,19 +806,32 @@ app.get('/search-users', async (req, res) => {
   }
 });
 
-// 8. Received likes
+// 8. Received likes (филтрирано по предпочитания за срещи на текущия потребител)
 app.get('/received-likes/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
-    const likes = await User.findById(userId)
-      .populate('receivedLikes.userId', 'firstName imageUrls prompts')
-      .select('receivedLikes');
+    const user = await User.findById(userId)
+      .populate('receivedLikes.userId', 'firstName gender age imageUrls prompts')
+      .select('receivedLikes datingPreferences');
 
-    if (!likes) {
+    if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    return res.status(200).json({ receivedLikes: likes.receivedLikes || [] });
+    const prefs = Array.isArray(user.datingPreferences)
+      ? user.datingPreferences.filter(Boolean)
+      : [];
+
+    const shouldFilterByGender = prefs.length > 0 && !prefs.includes('Everyone');
+
+    const filteredLikes = (user.receivedLikes || []).filter((item) => {
+      if (!shouldFilterByGender) return true;
+      const likerGender = item?.userId?.gender;
+      if (!likerGender) return true;
+      return prefs.includes(likerGender);
+    });
+
+    return res.status(200).json({ receivedLikes: filteredLikes });
   } catch (error) {
     return res.status(500).json({ message: 'Internal server error' });
   }
@@ -1265,6 +1278,9 @@ app.put('/update-profile/:userId', async (req, res) => {
       updateData.datingPreferences = datingPreferences;
       updateData.dailyMatches = [];
       updateData.lastMatchDate = '';
+      updateData.extraMatches = [];
+      updateData.extraMatchesUnlocked = 0;
+      updateData.extraCooldownEndTime = null;
     }
     if (mood !== undefined) updateData.mood = mood;
     if (prompts !== undefined) updateData.prompts = prompts;
