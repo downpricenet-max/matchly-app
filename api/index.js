@@ -1245,7 +1245,19 @@ app.put('/update-profile/:userId', async (req, res) => {
     if (dateOfBirth !== undefined) updateData.dateOfBirth = dateOfBirth;
     if (imageUrls !== undefined) updateData.imageUrls = imageUrls;
     if (firstName !== undefined) updateData.firstName = firstName;
-    if (height !== undefined) updateData.height = height;
+    if (height !== undefined) {
+      if (height === null || height === '') {
+        updateData.height = null;
+      } else {
+        const numHeight = Number(height);
+        if (!Number.isFinite(numHeight) || numHeight < 120 || numHeight > 220) {
+          return res.status(400).json({
+            message: 'Височината трябва да бъде число между 120 и 220 см.',
+          });
+        }
+        updateData.height = Math.round(numHeight);
+      }
+    }
     if (occupation !== undefined) updateData.occupation = occupation;
     if (interests !== undefined) updateData.interests = interests;
     if (lookingFor !== undefined) updateData.lookingFor = lookingFor;
