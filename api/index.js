@@ -1,4 +1,3 @@
-
 import 'dotenv/config';
 import express from 'express';
 import bodyParser from 'body-parser';
@@ -854,19 +853,31 @@ app.get('/get-matches/:userId', async (req, res) => {
 
     const matchesWithDetails = await Promise.all(
       (user.matches || []).map(async (match) => {
-        const lastMsg = await MessageModel.findOne({
+        const conversationMsgs = await MessageModel.find({
           $or: [
             { senderId: userId, receiverId: match._id },
             { senderId: match._id, receiverId: userId },
           ],
-        }).sort({ timestamp: -1, createdAt: -1 });
+        })
+          .sort({ timestamp: 1, createdAt: 1 })
+          .select('senderId message status timestamp createdAt');
 
-        const messagesCount = await MessageModel.countDocuments({
-          $or: [
-            { senderId: userId, receiverId: match._id },
-            { senderId: match._id, receiverId: userId },
-          ],
-        });
+        const messagesCount = conversationMsgs.length;
+        const lastMsg = messagesCount > 0 ? conversationMsgs[messagesCount - 1] : null;
+
+        let turnsCount = 0;
+        let lastSender = null;
+        for (const msg of conversationMsgs) {
+          const sId = msg?.senderId ? msg.senderId.toString() : null;
+          if (!sId) continue;
+          if (lastSender === null) {
+            lastSender = sId;
+            turnsCount = 1;
+          } else if (sId !== lastSender) {
+            lastSender = sId;
+            turnsCount += 1;
+          }
+        }
 
         const lastTime = lastMsg ? lastMsg.timestamp || lastMsg.createdAt : null;
 
@@ -877,6 +888,7 @@ app.get('/get-matches/:userId', async (req, res) => {
           lastMessageStatus: lastMsg?.status || 'sent',
           lastMessageAt: lastTime,
           messagesCount,
+          turnsCount,
         };
       })
     );
