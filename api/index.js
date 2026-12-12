@@ -11,9 +11,12 @@ import { v2 as cloudinary } from 'cloudinary';
 import admin from 'firebase-admin';
 import { createRequire } from 'module';
 import nodemailer from 'nodemailer';
-import eventRoutes from './routes/events.js';
+import bcrypt from 'bcrypt';
+import crypto from 'crypto';
+
 import User from './models/user.js';
 import MessageModel from './models/message.js';
+import eventRoutes from './routes/events.js';
 
 const require = createRequire(import.meta.url);
 
@@ -126,7 +129,6 @@ app.use(cors());
 app.use(bodyParser.urlencoded({ extended: false }));
 app.use(bodyParser.json());
 app.use(express.json());
-
 
 app.use('/api/events', eventRoutes);
 
@@ -369,9 +371,14 @@ app.post('/reset-password', async (req, res) => {
 // 3. Login endpoint
 app.post('/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
     const user = await User.findOne({ email });
-    if (!user || user.password !== password) {
+    if (!user || !user.password) {
+      return res.status(401).json({ message: 'Invalid email or password' });
+    }
+    const isMatch = await bcrypt.compare(password, user.password);
+    if (!isMatch) {
       return res.status(401).json({ message: 'Invalid email or password' });
     }
     const token = generateToken(user);
@@ -428,8 +435,14 @@ function isValidBirthDate(dateInput) {
 // 4. Endpoint за регистрация на нов потребител
 app.post('/register', async (req, res) => {
   try {
-    const userData = req.body;
-    console.log('--- Получени данни за регистрация ---:', userData);
+    const userData = {
+      ...req.body,
+      email: String(req.body?.email || '').trim().toLowerCase(),
+    };
+    console.log('--- Получени данни за регистрация ---:', {
+      email: userData.email,
+      firstName: userData.firstName,
+    });
 
     if (!userData.email || !userData.password) {
       return res.status(400).json({ message: 'Моля, въведете имейл и парола!' });
@@ -489,6 +502,7 @@ app.post('/auth/google', async (req, res) => {
       isNewUser = true;
       user = new User({
         email: normalizedEmail,
+        password: crypto.randomBytes(24).toString('hex'),
         firstName: resolvedFirstName,
         name: name || resolvedFirstName,
         googleId: googleId || undefined,
