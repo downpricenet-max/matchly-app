@@ -23,6 +23,7 @@ const userSchema = new Schema({
   gender: {
     type: String,
     required: true,
+    index: true
   },
   dateOfBirth: {
     type: String,
