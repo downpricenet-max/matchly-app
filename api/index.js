@@ -10,12 +10,11 @@ import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
 import admin from 'firebase-admin';
 import { createRequire } from 'module';
+import nodemailer from 'nodemailer';
 
 import User from './models/user.js';
 import MessageModel from './models/message.js';
-import nodemailer from 'nodemailer';
-const eventRoutes = require('./routes/events');
-app.use('/api/events', eventRoutes);
+
 const require = createRequire(import.meta.url);
 
 const getServiceAccount = () => {
@@ -127,6 +126,9 @@ app.use(cors());
 app.use(bodyParser.urlencoded({ extended: false }));
 app.use(bodyParser.json());
 app.use(express.json());
+
+const eventRoutes = require('./routes/events');
+app.use('/api/events', eventRoutes);
 
 const server = http.createServer(app);
 const io = new Server(server, {
