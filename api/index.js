@@ -14,7 +14,8 @@ import { createRequire } from 'module';
 import User from './models/user.js';
 import MessageModel from './models/message.js';
 import nodemailer from 'nodemailer';
-
+const eventRoutes = require('./routes/events');
+app.use('/api/events', eventRoutes);
 const require = createRequire(import.meta.url);
 
 const getServiceAccount = () => {
