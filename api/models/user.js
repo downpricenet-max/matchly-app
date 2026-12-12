@@ -23,7 +23,7 @@ const userSchema = new Schema({
   gender: {
     type: String,
     required: true,
-    index: true
+    index: true,
   },
   dateOfBirth: {
     type: String,
@@ -49,12 +49,12 @@ const userSchema = new Schema({
     type: Date,
     default: null,
   },
-   // --- НОВИ ПОЛЕТА ЗА събития ---
-   role: {
-     type: String,
-     enum: ['user', 'event_editor', 'admin'],
-     default: 'user'
-   }
+  // --- НОВИ ПОЛЕТА ЗА събития ---
+  role: {
+    type: String,
+    enum: ['user', 'event_editor', 'admin'],
+    default: 'user',
+  },
   // --- НОВИ ПОЛЕТА ЗА ВИСОЧИНА И РАБОТА ---
   height: {
     type: String,
@@ -193,7 +193,6 @@ const userSchema = new Schema({
   },
 });
 
-// Create the User model
 const User = mongoose.model('User', userSchema);
 
 export default User;
