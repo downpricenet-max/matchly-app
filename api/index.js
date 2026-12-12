@@ -11,7 +11,7 @@ import { v2 as cloudinary } from 'cloudinary';
 import admin from 'firebase-admin';
 import { createRequire } from 'module';
 import nodemailer from 'nodemailer';
-
+import eventRoutes from './routes/events.js';
 import User from './models/user.js';
 import MessageModel from './models/message.js';
 
@@ -127,7 +127,7 @@ app.use(bodyParser.urlencoded({ extended: false }));
 app.use(bodyParser.json());
 app.use(express.json());
 
-const eventRoutes = require('./routes/events');
+
 app.use('/api/events', eventRoutes);
 
 const server = http.createServer(app);
