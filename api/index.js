@@ -1264,7 +1264,78 @@ app.post('/zitora-toss', async (req, res) => {
     return res.status(500).json({ message: 'Server error', error: error.message });
   }
 });
+// 19. Смяна на парола от профила (изисква текуща парола)
+app.post('/change-password', async (req, res) => {
+  try {
+    const { userId, currentPassword, newPassword } = req.body;
 
+    if (!userId || !currentPassword || !newPassword) {
+      return res.status(400).json({ message: 'Моля, попълнете всички полета.' });
+    }
+
+    if (String(newPassword).length < 6) {
+      return res.status(400).json({ message: 'Новата парола трябва да е поне 6 символа.' });
+    }
+
+    const user = await User.findById(userId);
+    if (!user || !user.password) {
+      return res.status(404).json({ message: 'Потребителят не е намерен.' });
+    }
+
+    const isMatch = await bcrypt.compare(String(currentPassword), user.password);
+    if (!isMatch) {
+      return res.status(401).json({ message: 'Текущата парола е грешна.' });
+    }
+
+    user.password = String(newPassword);
+    await user.save();
+
+    return res.status(200).json({ message: 'Паролата е променена успешно.' });
+  } catch (error) {
+    console.error('Грешка в /change-password:', error);
+    return res.status(500).json({ message: 'Грешка на сървъра при смяна на паролата.' });
+  }
+});
+
+// 20. Пълно изтриване на акаунт и свързаните данни
+app.delete('/delete-account/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({ message: 'Потребителят не е намерен.' });
+    }
+
+    // Премахваме потребителя от списъците на другите потребители
+    await User.updateMany(
+      {},
+      {
+        $pull: {
+          matches: userId,
+          likedProfiles: userId,
+          dailyMatches: userId,
+          extraMatches: userId,
+          blockedUsers: userId,
+          receivedLikes: { userId },
+        },
+      }
+    );
+
+    // Изтриваме всички негови съобщения
+    await MessageModel.deleteMany({
+      $or: [{ senderId: userId }, { receiverId: userId }],
+    });
+
+    // Изтриваме самия профил
+    await User.findByIdAndDelete(userId);
+
+    return res.status(200).json({ message: 'Акаунтът и всички данни са изтрити успешно.' });
+  } catch (error) {
+    console.error('Грешка в /delete-account:', error);
+    return res.status(500).json({ message: 'Грешка при изтриване на акаунта.' });
+  }
+});
 // 18. Endpoint за обновяване на профила
 app.put('/update-profile/:userId', async (req, res) => {
   try {
