@@ -269,7 +269,7 @@ const mailTransporter =
         socketTimeout: 15000,
       })
     : null;
-// Забравена парола — изпращане на 6-цифрен код по имейл
+// Забравена парола — изпращане на 6-цифрен код по имейл през Brevo HTTPS API
 app.post('/forgot-password', async (req, res) => {
   try {
     const email = String(req.body?.email || '').trim().toLowerCase();
@@ -291,24 +291,37 @@ app.post('/forgot-password', async (req, res) => {
     user.resetPasswordExpires = expiresAt;
     await user.save();
 
-    if (mailTransporter) {
+    if (process.env.BREVO_API_KEY) {
       try {
-        await mailTransporter.sendMail({
-          from: process.env.MAIL_FROM || process.env.SMTP_USER,
-          to: user.email,
-          subject: 'Код за възстановяване на парола — matchly',
-          text: `Вашият код за смяна на паролата в matchly е: ${code}\nКодът е валиден 15 минути.`,
-          html: `
-            <div style="font-family: Arial, sans-serif; line-height: 1.5;">
-              <h2>Възстановяване на парола — matchly</h2>
-              <p>Вашият код за потвърждение е:</p>
-              <p style="font-size: 24px; font-weight: bold; letter-spacing: 4px;">${code}</p>
-              <p>Кодът е валиден 15 минути. Ако не сте заявявали смяна на парола, игнорирайте това съобщение.</p>
-            </div>
-          `,
+        const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            accept: 'application/json',
+            'api-key': process.env.BREVO_API_KEY.trim(),
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            sender: { name: 'Matchly', email: 'matchly.bg@gmail.com' },
+            to: [{ email: user.email }],
+            subject: 'Код за възстановяване на парола — matchly',
+            textContent: `Вашият код за смяна на паролата в matchly е: ${code}\nКодът е валиден 15 минути.`,
+            htmlContent: `
+              <div style="font-family: Arial, sans-serif; line-height: 1.5;">
+                <h2>Възстановяване на парола — matchly</h2>
+                <p>Вашият код за потвърждение е:</p>
+                <p style="font-size: 24px; font-weight: bold; letter-spacing: 4px;">${code}</p>
+                <p>Кодът е валиден 15 минути. Ако не сте заявявали смяна на парола, игнорирайте това съобщение.</p>
+              </div>
+            `,
+          }),
         });
+
+        if (!response.ok) {
+          const errText = await response.text();
+          throw new Error(`Brevo API (${response.status}): ${errText}`);
+        }
       } catch (mailErr) {
-        console.error('SMTP грешка при изпращане на имейл:', mailErr.message);
+        console.error('Грешка при изпращане на имейл:', mailErr.message);
         console.log(`[DEV FALLBACK] Reset code for ${user.email}: ${code}`);
       }
     } else {
