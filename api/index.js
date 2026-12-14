@@ -257,16 +257,18 @@ app.put('/update-age-range', async (req, res) => {
 const mailTransporter =
   process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
     ? nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
-        port: Number(process.env.SMTP_PORT || 587),
-        secure: Number(process.env.SMTP_PORT) === 465,
+        host: process.env.SMTP_HOST.trim(),
+        port: Number(process.env.SMTP_PORT || 465),
+        secure: Number(process.env.SMTP_PORT || 465) === 465,
         auth: {
-          user: process.env.SMTP_USER,
-          pass: process.env.SMTP_PASS,
+          user: process.env.SMTP_USER.trim(),
+          pass: String(process.env.SMTP_PASS).replace(/\s+/g, ''),
         },
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
       })
     : null;
-
 // Забравена парола — изпращане на 6-цифрен код по имейл
 app.post('/forgot-password', async (req, res) => {
   try {
