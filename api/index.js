@@ -962,8 +962,6 @@ app.get('/get-matches/:userId', async (req, res) => {
     const user = await User.findById(userId).populate('matches');
     if (!user) return res.status(404).json({ message: 'User not found' });
 
-    const myIdStr = String(userId);
-
     const matchesWithDetails = await Promise.all(
       (user.matches || []).map(async (match) => {
         const matchIdStr = String(match._id);
@@ -995,21 +993,21 @@ app.get('/get-matches/:userId', async (req, res) => {
 
         const lastTime = lastMsg ? lastMsg.timestamp || lastMsg.createdAt : null;
         const lastSenderIdStr = lastMsg?.senderId ? String(lastMsg.senderId) : null;
+        const lastStatus = lastMsg?.status || 'sent';
 
-        const rawUnreadCount = conversationMsgs.filter(
-          (msg) =>
-            String(msg.senderId) === matchIdStr &&
-            String(msg.receiverId || myIdStr) === myIdStr &&
-            msg.status !== 'read'
-        ).length;
-
-        const unreadCount = lastSenderIdStr === myIdStr ? 0 : rawUnreadCount;
+        // Показваме точка САМО ако последното съобщение е от другия И не е прочетено
+        const hasUnread = Boolean(
+          lastMsg &&
+          lastSenderIdStr === matchIdStr &&
+          lastStatus !== 'read'
+        );
+        const unreadCount = hasUnread ? 1 : 0;
 
         return {
           ...match._doc,
           lastMessage: lastMsg ? lastMsg.message : null,
           lastSenderId: lastSenderIdStr,
-          lastMessageStatus: lastMsg?.status || 'sent',
+          lastMessageStatus: lastStatus,
           lastMessageAt: lastTime,
           messagesCount,
           turnsCount,
