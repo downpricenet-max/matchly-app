@@ -61,8 +61,8 @@ const sendPushNotification = async ({ senderId, receiverId, messageId }) => {
 
     if (!receiver?.fcmToken) return;
 
-    const senderName = sender?.firstName || sender?.name || 'Някой';
-    const title = senderName;
+    const senderName = sender?.firstName || sender?.name || 'Потребител';
+    const title = String(senderName);
     const body = 'Имате непрочетено съобщение. Натиснете, за да отворите чата.';
 
     await admin.messaging().send({
@@ -71,8 +71,8 @@ const sendPushNotification = async ({ senderId, receiverId, messageId }) => {
         priority: 'high',
       },
       data: {
-        title: String(title),
-        body: String(body),
+        title,
+        body,
         channelId: 'chat_messages',
         senderId: String(senderId || ''),
         receiverId: String(receiverId),
