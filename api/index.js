@@ -189,15 +189,33 @@ app.get('/unread-summary/:userId', async (req, res) => {
     const unreadMessages = await MessageModel.find({
       receiverId: userId,
       status: { $ne: 'read' },
-    })
-      .populate('senderId', 'firstName name')
-      .sort({ timestamp: -1, createdAt: -1 });
+    }).sort({ timestamp: -1, createdAt: -1 });
+
+    // Взимаме уникалните senderId-та като стрингове
+    const senderIds = Array.from(
+      new Set(
+        unreadMessages
+          .map((msg) => (msg?.senderId?._id ? msg.senderId._id.toString() : String(msg.senderId || '')))
+          .filter(Boolean)
+      )
+    );
+
+    // Взимаме реалните имена директно от User колекцията
+    const users = await User.find({ _id: { $in: senderIds } }).select('firstName name');
+    const userNameMap = new Map();
+    for (const u of users) {
+      const name = String(u.firstName || u.name || '').trim();
+      if (name) {
+        userNameMap.set(u._id.toString(), name);
+      }
+    }
 
     const bySenderMap = new Map();
     for (const msg of unreadMessages) {
       const sId = msg?.senderId?._id ? msg.senderId._id.toString() : String(msg.senderId || '');
       if (!sId) continue;
-      const senderName = msg?.senderId?.firstName || msg?.senderId?.name || 'Някой';
+
+      const senderName = userNameMap.get(sId) || null;
       if (!bySenderMap.has(sId)) {
         bySenderMap.set(sId, {
           senderId: sId,
