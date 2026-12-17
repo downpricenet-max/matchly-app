@@ -191,7 +191,6 @@ app.get('/unread-summary/:userId', async (req, res) => {
       status: { $ne: 'read' },
     }).sort({ timestamp: -1, createdAt: -1 });
 
-    // Взимаме уникалните senderId-та като стрингове
     const senderIds = Array.from(
       new Set(
         unreadMessages
@@ -200,7 +199,6 @@ app.get('/unread-summary/:userId', async (req, res) => {
       )
     );
 
-    // Взимаме реалните имена директно от User колекцията
     const users = await User.find({ _id: { $in: senderIds } }).select('firstName name');
     const userNameMap = new Map();
     for (const u of users) {
@@ -986,6 +984,12 @@ app.get('/get-matches/:userId', async (req, res) => {
 
         const lastTime = lastMsg ? lastMsg.timestamp || lastMsg.createdAt : null;
 
+        const unreadCount = conversationMsgs.filter(
+          (msg) =>
+            String(msg.senderId) === String(match._id) &&
+            msg.status !== 'read'
+        ).length;
+
         return {
           ...match._doc,
           lastMessage: lastMsg ? lastMsg.message : null,
@@ -994,6 +998,7 @@ app.get('/get-matches/:userId', async (req, res) => {
           lastMessageAt: lastTime,
           messagesCount,
           turnsCount,
+          unreadCount,
         };
       })
     );
