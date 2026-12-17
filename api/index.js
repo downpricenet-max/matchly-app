@@ -49,6 +49,8 @@ if (
   console.warn('Внимание: Липсват CLOUDINARY_* променливи в средата. Качването на снимки няма да работи.');
 }
 
+// Изпраща data payload към FCM — така клиентът показва известието само веднъж (през Notifee),
+// без двойно системно + локално известие.
 const sendPushNotification = async ({ senderId, receiverId, messageText }) => {
   try {
     if (!receiverId || !messageText) return;
@@ -64,18 +66,13 @@ const sendPushNotification = async ({ senderId, receiverId, messageText }) => {
 
     await admin.messaging().send({
       token: receiver.fcmToken,
-      notification: {
-        title: senderTitle,
-        body: String(messageText),
-      },
       android: {
         priority: 'high',
-        notification: {
-          channelId: 'chat_messages',
-          sound: 'default',
-        },
       },
       data: {
+        title: String(senderTitle),
+        body: String(messageText),
+        channelId: 'chat_messages',
         senderId: String(senderId || ''),
         receiverId: String(receiverId),
       },
@@ -269,6 +266,7 @@ const mailTransporter =
         socketTimeout: 15000,
       })
     : null;
+
 // Забравена парола — изпращане на 6-цифрен код по имейл през Brevo HTTPS API
 app.post('/forgot-password', async (req, res) => {
   try {
@@ -1264,6 +1262,7 @@ app.post('/zitora-toss', async (req, res) => {
     return res.status(500).json({ message: 'Server error', error: error.message });
   }
 });
+
 // 19. Смяна на парола от профила (изисква текуща парола)
 app.post('/change-password', async (req, res) => {
   try {
@@ -1336,6 +1335,7 @@ app.delete('/delete-account/:userId', async (req, res) => {
     return res.status(500).json({ message: 'Грешка при изтриване на акаунта.' });
   }
 });
+
 // 18. Endpoint за обновяване на профила
 app.put('/update-profile/:userId', async (req, res) => {
   try {
@@ -1415,3 +1415,6 @@ app.get('/', (req, res) => {
 server.listen(port, '0.0.0.0', () => {
   console.log(`Server is running on port ${port} for all network devices`);
 });
+
+
+AppRegistry.registerComponent(appName, () => App);
