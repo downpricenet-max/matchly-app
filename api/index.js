@@ -57,6 +57,18 @@ const buildIdFilter = (idValue) => {
   return str;
 };
 
+const getLastReadTimestamp = (userDoc, otherUserId) => {
+  if (!userDoc?.chatLastReadAt || !otherUserId) return 0;
+  const key = String(otherUserId);
+  const rawVal =
+    userDoc.chatLastReadAt instanceof Map
+      ? userDoc.chatLastReadAt.get(key)
+      : userDoc.chatLastReadAt?.[key];
+  if (!rawVal) return 0;
+  const time = new Date(rawVal).getTime();
+  return Number.isNaN(time) ? 0 : time;
+};
+
 // Изпраща data payload към FCM (само подател и текст за непрочетено съобщение + messageId за deduplication)
 const sendPushNotification = async ({ senderId, receiverId, messageId }) => {
   try {
@@ -194,14 +206,23 @@ app.get('/unread-summary/:userId', async (req, res) => {
       return res.status(400).json({ message: 'Липсва userId' });
     }
 
+    const userDoc = await User.findById(userId).select('chatLastReadAt');
     const unreadMessages = await MessageModel.find({
       receiverId: buildIdFilter(userId),
       status: { $ne: 'read' },
     }).sort({ timestamp: -1, createdAt: -1 });
 
+    const filteredUnread = unreadMessages.filter((msg) => {
+      const sId = msg?.senderId?._id ? msg.senderId._id.toString() : String(msg.senderId || '');
+      if (!sId) return false;
+      const msgTime = new Date(msg.timestamp || msg.createdAt || 0).getTime();
+      const lastReadTime = getLastReadTimestamp(userDoc, sId);
+      return msgTime > lastReadTime;
+    });
+
     const senderIds = Array.from(
       new Set(
-        unreadMessages
+        filteredUnread
           .map((msg) => (msg?.senderId?._id ? msg.senderId._id.toString() : String(msg.senderId || '')))
           .filter(Boolean)
       )
@@ -217,7 +238,7 @@ app.get('/unread-summary/:userId', async (req, res) => {
     }
 
     const bySenderMap = new Map();
-    for (const msg of unreadMessages) {
+    for (const msg of filteredUnread) {
       const sId = msg?.senderId?._id ? msg.senderId._id.toString() : String(msg.senderId || '');
       if (!sId) continue;
 
@@ -235,7 +256,7 @@ app.get('/unread-summary/:userId', async (req, res) => {
     }
 
     return res.status(200).json({
-      totalUnread: unreadMessages.length,
+      totalUnread: filteredUnread.length,
       senders: Array.from(bySenderMap.values()),
     });
   } catch (error) {
@@ -959,7 +980,7 @@ app.post('/create-match', async (req, res) => {
 app.get('/get-matches/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
-    const user = await User.findById(userId).populate('matches');
+    const user = await User.findById(userId).populate('matches').select('matches chatLastReadAt');
     if (!user) return res.status(404).json({ message: 'User not found' });
 
     const matchesWithDetails = await Promise.all(
@@ -993,13 +1014,15 @@ app.get('/get-matches/:userId', async (req, res) => {
 
         const lastTime = lastMsg ? lastMsg.timestamp || lastMsg.createdAt : null;
         const lastSenderIdStr = lastMsg?.senderId ? String(lastMsg.senderId) : null;
-        const lastStatus = lastMsg?.status || 'sent';
+        const lastMsgTime = lastTime ? new Date(lastTime).getTime() : 0;
+        const lastReadTime = getLastReadTimestamp(user, matchIdStr);
 
-        // Показваме точка САМО ако последното съобщение е от другия И не е прочетено
+        // Непрочетено е само ако последното съобщение е от събеседника
+        // И не съм влизал в чата след него (lastMsgTime > lastReadTime)
         const hasUnread = Boolean(
           lastMsg &&
           lastSenderIdStr === matchIdStr &&
-          lastStatus !== 'read'
+          lastMsgTime > lastReadTime
         );
         const unreadCount = hasUnread ? 1 : 0;
 
@@ -1007,7 +1030,7 @@ app.get('/get-matches/:userId', async (req, res) => {
           ...match._doc,
           lastMessage: lastMsg ? lastMsg.message : null,
           lastSenderId: lastSenderIdStr,
-          lastMessageStatus: lastStatus,
+          lastMessageStatus: lastMsg?.status || 'sent',
           lastMessageAt: lastTime,
           messagesCount,
           turnsCount,
@@ -1116,13 +1139,18 @@ app.get('/messages', async (req, res) => {
   }
 });
 
-// 13b. Маркиране на съобщенията като прочетени
+// 13b. Маркиране на съобщенията като прочетени + запис на последно влизане в чата
 app.put('/messages/read', async (req, res) => {
   try {
     const { senderId, receiverId } = req.body;
     if (!senderId || !receiverId) {
       return res.status(400).json({ message: 'Липсват senderId или receiverId' });
     }
+
+    const nowDate = new Date();
+    await User.findByIdAndUpdate(senderId, {
+      $set: { [`chatLastReadAt.${String(receiverId)}`]: nowDate },
+    });
 
     const result = await MessageModel.updateMany(
       {
@@ -1138,6 +1166,7 @@ app.put('/messages/read', async (req, res) => {
     return res.status(200).json({
       success: true,
       modifiedCount: result?.modifiedCount ?? result?.nModified ?? 0,
+      lastReadAt: nowDate,
     });
   } catch (error) {
     console.error('Грешка при маркиране като прочетено:', error);
@@ -1193,6 +1222,9 @@ io.on('connection', (socket) => {
   socket.on('markAsRead', async ({ senderId, receiverId }) => {
     try {
       if (!senderId || !receiverId) return;
+      await User.findByIdAndUpdate(senderId, {
+        $set: { [`chatLastReadAt.${String(receiverId)}`]: new Date() },
+      });
       await MessageModel.updateMany(
         {
           senderId: buildIdFilter(receiverId),
