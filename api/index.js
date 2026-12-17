@@ -954,8 +954,11 @@ app.get('/get-matches/:userId', async (req, res) => {
     const user = await User.findById(userId).populate('matches');
     if (!user) return res.status(404).json({ message: 'User not found' });
 
+    const myIdStr = String(userId);
+
     const matchesWithDetails = await Promise.all(
       (user.matches || []).map(async (match) => {
+        const matchIdStr = String(match._id);
         const conversationMsgs = await MessageModel.find({
           $or: [
             { senderId: userId, receiverId: match._id },
@@ -971,7 +974,7 @@ app.get('/get-matches/:userId', async (req, res) => {
         let turnsCount = 0;
         let lastSender = null;
         for (const msg of conversationMsgs) {
-          const sId = msg?.senderId ? msg.senderId.toString() : null;
+          const sId = msg?.senderId ? String(msg.senderId) : null;
           if (!sId) continue;
           if (lastSender === null) {
             lastSender = sId;
@@ -983,17 +986,23 @@ app.get('/get-matches/:userId', async (req, res) => {
         }
 
         const lastTime = lastMsg ? lastMsg.timestamp || lastMsg.createdAt : null;
+        const lastSenderIdStr = lastMsg?.senderId ? String(lastMsg.senderId) : null;
 
-        const unreadCount = conversationMsgs.filter(
+        // Броим непрочетените входящи съобщения от този събеседник към текущия потребител
+        const rawUnreadCount = conversationMsgs.filter(
           (msg) =>
-            String(msg.senderId) === String(match._id) &&
+            String(msg.senderId) === matchIdStr &&
+            String(msg.receiverId || myIdStr) === myIdStr &&
             msg.status !== 'read'
         ).length;
+
+        // Ако последното съобщение е от теб, не показваме непрочетена точка за стари съобщения
+        const unreadCount = lastSenderIdStr === myIdStr ? 0 : rawUnreadCount;
 
         return {
           ...match._doc,
           lastMessage: lastMsg ? lastMsg.message : null,
-          lastSenderId: lastMsg ? lastMsg.senderId.toString() : null,
+          lastSenderId: lastSenderIdStr,
           lastMessageStatus: lastMsg?.status || 'sent',
           lastMessageAt: lastTime,
           messagesCount,
@@ -1007,6 +1016,35 @@ app.get('/get-matches/:userId', async (req, res) => {
   } catch (error) {
     console.error('Грешка в /get-matches:', error);
     return res.status(500).json({ message: 'Internal server error', error: error.message });
+  }
+});
+
+// 13b. Маркиране на съобщенията като прочетени
+app.put('/messages/read', async (req, res) => {
+  try {
+    const { senderId, receiverId } = req.body;
+    if (!senderId || !receiverId) {
+      return res.status(400).json({ message: 'Липсват senderId или receiverId' });
+    }
+
+    const result = await MessageModel.updateMany(
+      {
+        senderId: String(receiverId),
+        receiverId: String(senderId),
+        status: { $ne: 'read' },
+      },
+      { $set: { status: 'read' } }
+    );
+
+    io.to(String(receiverId)).emit('messagesRead', { readerId: String(senderId) });
+
+    return res.status(200).json({
+      success: true,
+      modifiedCount: result?.modifiedCount ?? result?.nModified ?? 0,
+    });
+  } catch (error) {
+    console.error('Грешка при маркиране като прочетено:', error);
+    return res.status(500).json({ message: 'Грешка на сървъра' });
   }
 });
 
