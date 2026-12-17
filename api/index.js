@@ -49,11 +49,10 @@ if (
   console.warn('Внимание: Липсват CLOUDINARY_* променливи в средата. Качването на снимки няма да работи.');
 }
 
-// Изпраща data payload към FCM — така клиентът показва известието само веднъж (през Notifee),
-// без двойно системно + локално известие.
-const sendPushNotification = async ({ senderId, receiverId, messageText }) => {
+// Изпраща data payload към FCM (само подател и текст за непрочетено съобщение + messageId за deduplication)
+const sendPushNotification = async ({ senderId, receiverId, messageId }) => {
   try {
-    if (!receiverId || !messageText) return;
+    if (!receiverId) return;
 
     const [sender, receiver] = await Promise.all([
       senderId ? User.findById(senderId).select('firstName name') : null,
@@ -62,7 +61,9 @@ const sendPushNotification = async ({ senderId, receiverId, messageText }) => {
 
     if (!receiver?.fcmToken) return;
 
-    const senderTitle = sender?.firstName || sender?.name || 'Ново съобщение';
+    const senderName = sender?.firstName || sender?.name || 'Някой';
+    const title = senderName;
+    const body = 'Имате непрочетено съобщение. Натиснете, за да отворите чата.';
 
     await admin.messaging().send({
       token: receiver.fcmToken,
@@ -70,11 +71,12 @@ const sendPushNotification = async ({ senderId, receiverId, messageText }) => {
         priority: 'high',
       },
       data: {
-        title: String(senderTitle),
-        body: String(messageText),
+        title: String(title),
+        body: String(body),
         channelId: 'chat_messages',
         senderId: String(senderId || ''),
         receiverId: String(receiverId),
+        messageId: String(messageId || ''),
       },
     });
   } catch (error) {
@@ -173,6 +175,48 @@ app.post('/save-fcm-token', async (req, res) => {
   } catch (error) {
     console.error('Грешка при запис на FCM токен:', error);
     return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
+  }
+});
+
+// Обобщение на непрочетени съобщения за потребител (полезно при отваряне на приложението)
+app.get('/unread-summary/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    if (!userId) {
+      return res.status(400).json({ message: 'Липсва userId' });
+    }
+
+    const unreadMessages = await MessageModel.find({
+      receiverId: userId,
+      status: { $ne: 'read' },
+    })
+      .populate('senderId', 'firstName name')
+      .sort({ timestamp: -1, createdAt: -1 });
+
+    const bySenderMap = new Map();
+    for (const msg of unreadMessages) {
+      const sId = msg?.senderId?._id ? msg.senderId._id.toString() : String(msg.senderId || '');
+      if (!sId) continue;
+      const senderName = msg?.senderId?.firstName || msg?.senderId?.name || 'Някой';
+      if (!bySenderMap.has(sId)) {
+        bySenderMap.set(sId, {
+          senderId: sId,
+          senderName,
+          unreadCount: 1,
+          lastMessageAt: msg.timestamp || msg.createdAt || null,
+        });
+      } else {
+        bySenderMap.get(sId).unreadCount += 1;
+      }
+    }
+
+    return res.status(200).json({
+      totalUnread: unreadMessages.length,
+      senders: Array.from(bySenderMap.values()),
+    });
+  } catch (error) {
+    console.error('Грешка в /unread-summary:', error);
+    return res.status(500).json({ message: 'Грешка на сървъра' });
   }
 });
 
@@ -969,7 +1013,7 @@ app.post('/chat/create', async (req, res) => {
         status: 'sent',
       });
       await newMessage.save();
-      await sendPushNotification({ senderId, receiverId, messageText });
+      await sendPushNotification({ senderId, receiverId, messageId: newMessage._id });
     }
 
     return res.status(200).json({
@@ -1008,7 +1052,7 @@ app.post('/messages', async (req, res) => {
     await sendPushNotification({
       senderId,
       receiverId,
-      messageText: finalMessageText,
+      messageId: newMessage._id,
     });
 
     io.to(receiverId.toString()).emit('receiveMessage', newMessage);
@@ -1089,7 +1133,7 @@ io.on('connection', (socket) => {
       await sendPushNotification({
         senderId,
         receiverId,
-        messageText: message,
+        messageId: newMessage._id,
       });
 
       io.to(receiverId.toString()).emit('receiveMessage', newMessage);
@@ -1415,6 +1459,3 @@ app.get('/', (req, res) => {
 server.listen(port, '0.0.0.0', () => {
   console.log(`Server is running on port ${port} for all network devices`);
 });
-
-
-AppRegistry.registerComponent(appName, () => App);
