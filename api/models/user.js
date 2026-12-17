@@ -206,7 +206,11 @@ userSchema.pre('save', async function (next) {
     next(err);
   }
 });
-
+chatLastReadAt: {
+  type: Map,
+  of: Date,
+  default: {},
+},
 // Create the User model
 const User = mongoose.model('User', userSchema);
 
