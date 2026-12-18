@@ -42,6 +42,10 @@ const userSchema = new Schema({
     type: String,
     default: '',
   },
+  hmsToken: {
+    type: String,
+    default: '',
+  },
   resetPasswordCode: {
     type: String,
     default: '',
