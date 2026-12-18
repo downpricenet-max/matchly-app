@@ -100,6 +100,20 @@ const sendPushNotification = async ({ senderId, receiverId, messageId }) => {
       },
     });
   } catch (error) {
+    const errCode = error?.code || error?.errorInfo?.code || '';
+    const errMsg = String(error?.message || '');
+    const isUnregistered =
+      errCode === 'messaging/registration-token-not-registered' ||
+      errMsg.includes('NotRegistered') ||
+      errMsg.includes('registration-token-not-registered');
+
+    if (isUnregistered && receiverId) {
+      await User.findByIdAndUpdate(receiverId, {
+        $unset: { fcmToken: '' },
+      }).catch(() => {});
+      console.log(`Изчистен невалиден FCM токен за потребител: ${receiverId}`);
+    }
+
     console.log('Грешка при пращане на FCM известие:', error.message);
   }
 };
