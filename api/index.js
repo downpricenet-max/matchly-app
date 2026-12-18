@@ -69,52 +69,173 @@ const getLastReadTimestamp = (userDoc, otherUserId) => {
   return Number.isNaN(time) ? 0 : time;
 };
 
-// Изпраща data payload към FCM (само подател и текст за непрочетено съобщение + messageId за deduplication)
+// Huawei Push Kit (HMS) token кеш и изпращане
+let cachedHmsAccessToken = null;
+let hmsTokenExpiresAt = 0;
+
+const getHuaweiAccessToken = async () => {
+  const clientId = process.env.HUAWEI_CLIENT_ID?.trim();
+  const clientSecret = process.env.HUAWEI_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) return null;
+
+  const now = Date.now();
+  if (cachedHmsAccessToken && now < hmsTokenExpiresAt - 60000) {
+    return cachedHmsAccessToken;
+  }
+
+  const params = new URLSearchParams({
+    grant_type: 'client_credentials',
+    client_id: clientId,
+    client_secret: clientSecret,
+  });
+
+  const response = await fetch('https://oauth-login.cloud.huawei.com/oauth2/v3/token', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: params.toString(),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`Huawei OAuth2 (${response.status}): ${errText}`);
+  }
+
+  const data = await response.json();
+  if (!data?.access_token) {
+    throw new Error('Huawei OAuth2 не върна access_token');
+  }
+
+  cachedHmsAccessToken = data.access_token;
+  hmsTokenExpiresAt = now + (Number(data.expires_in) || 3600) * 1000;
+  return cachedHmsAccessToken;
+};
+
+const sendHuaweiPushNotification = async ({ hmsToken, receiverId, payloadData }) => {
+  const appId = process.env.HUAWEI_APP_ID?.trim();
+  if (!hmsToken || !appId) return;
+
+  try {
+    const accessToken = await getHuaweiAccessToken();
+    if (!accessToken) return;
+
+    const response = await fetch(
+      `https://push-api.cloud.huawei.com/v1/${encodeURIComponent(appId)}/messages:send`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          validate_only: false,
+          message: {
+            data: JSON.stringify(payloadData),
+            token: [String(hmsToken)],
+            android: {
+              urgency: 'HIGH',
+              notification: {
+                title: payloadData.title,
+                body: payloadData.body,
+                channel_id: payloadData.channelId || 'chat_messages',
+                click_action: {
+                  type: 1,
+                  intent:
+                    'intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;end',
+                },
+              },
+            },
+          },
+        }),
+      }
+    );
+
+    const result = await response.json().catch(() => ({}));
+    const hmsCode = String(result?.code || '');
+
+    if (!response.ok || (hmsCode && hmsCode !== '80000000')) {
+      const isInvalidHmsToken =
+        hmsCode === '80100003' ||
+        hmsCode === '80200001' ||
+        String(result?.msg || '').toLowerCase().includes('token');
+
+      if (isInvalidHmsToken && receiverId) {
+        await User.findByIdAndUpdate(receiverId, {
+          $unset: { hmsToken: '' },
+        }).catch(() => {});
+        console.log(`Изчистен невалиден HMS токен за потребител: ${receiverId}`);
+      }
+
+      console.log('Грешка при пращане на HMS известие:', hmsCode, result?.msg || response.status);
+    }
+  } catch (error) {
+    console.log('Грешка при пращане на HMS известие:', error.message);
+  }
+};
+
+// Изпраща data payload към FCM (и HMS ако има hmsToken)
 const sendPushNotification = async ({ senderId, receiverId, messageId }) => {
   try {
     if (!receiverId) return;
 
     const [sender, receiver] = await Promise.all([
       senderId ? User.findById(senderId).select('firstName name') : null,
-      User.findById(receiverId).select('fcmToken'),
+      User.findById(receiverId).select('fcmToken hmsToken'),
     ]);
 
-    if (!receiver?.fcmToken) return;
+    if (!receiver?.fcmToken && !receiver?.hmsToken) return;
 
     const senderName = sender?.firstName || sender?.name || 'Потребител';
     const title = String(senderName);
     const body = 'Имате непрочетено съобщение. Натиснете, за да отворите чата.';
 
-    await admin.messaging().send({
-      token: receiver.fcmToken,
-      android: {
-        priority: 'high',
-      },
-      data: {
-        title,
-        body,
-        channelId: 'chat_messages',
-        senderId: String(senderId || ''),
-        receiverId: String(receiverId),
-        messageId: String(messageId || ''),
-      },
-    });
-  } catch (error) {
-    const errCode = error?.code || error?.errorInfo?.code || '';
-    const errMsg = String(error?.message || '');
-    const isUnregistered =
-      errCode === 'messaging/registration-token-not-registered' ||
-      errMsg.includes('NotRegistered') ||
-      errMsg.includes('registration-token-not-registered');
+    const payloadData = {
+      title,
+      body,
+      channelId: 'chat_messages',
+      senderId: String(senderId || ''),
+      receiverId: String(receiverId),
+      messageId: String(messageId || ''),
+    };
 
-    if (isUnregistered && receiverId) {
-      await User.findByIdAndUpdate(receiverId, {
-        $unset: { fcmToken: '' },
-      }).catch(() => {});
-      console.log(`Изчистен невалиден FCM токен за потребител: ${receiverId}`);
+    if (receiver?.fcmToken) {
+      try {
+        await admin.messaging().send({
+          token: receiver.fcmToken,
+          android: {
+            priority: 'high',
+          },
+          data: payloadData,
+        });
+      } catch (error) {
+        const errCode = error?.code || error?.errorInfo?.code || '';
+        const errMsg = String(error?.message || '');
+        const isUnregistered =
+          errCode === 'messaging/registration-token-not-registered' ||
+          errMsg.includes('NotRegistered') ||
+          errMsg.includes('registration-token-not-registered');
+
+        if (isUnregistered && receiverId) {
+          await User.findByIdAndUpdate(receiverId, {
+            $unset: { fcmToken: '' },
+          }).catch(() => {});
+          console.log(`Изчистен невалиден FCM токен за потребител: ${receiverId}`);
+        }
+
+        console.log('Грешка при пращане на FCM известие:', error.message);
+      }
     }
 
-    console.log('Грешка при пращане на FCM известие:', error.message);
+    if (receiver?.hmsToken) {
+      await sendHuaweiPushNotification({
+        hmsToken: receiver.hmsToken,
+        receiverId,
+        payloadData,
+      });
+    }
+  } catch (error) {
+    console.log('Грешка при подготовка на push известие:', error.message);
   }
 };
 
@@ -208,6 +329,25 @@ app.post('/save-fcm-token', async (req, res) => {
     return res.status(200).json({ message: 'FCM токенът е запазен успешно' });
   } catch (error) {
     console.error('Грешка при запис на FCM токен:', error);
+    return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
+  }
+});
+
+// Записване на HMS токен за потребител (Huawei устройства без GMS)
+app.post('/save-hms-token', async (req, res) => {
+  try {
+    const { userId, hmsToken } = req.body;
+    if (!userId || !hmsToken) {
+      return res.status(400).json({ message: 'Липсват userId или hmsToken' });
+    }
+
+    await User.findByIdAndUpdate(userId, {
+      $set: { hmsToken },
+    });
+
+    return res.status(200).json({ message: 'HMS токенът е запазен успешно' });
+  } catch (error) {
+    console.error('Грешка при запис на HMS токен:', error);
     return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
   }
 });
