@@ -16,7 +16,7 @@ import crypto from 'crypto';
 
 import User from './models/user.js';
 import MessageModel from './models/message.js';
-import eventRoutes from './routes/events.js';[cite: 1]
+import eventRoutes from './routes/events.js';
 
 const require = createRequire(import.meta.url);
 
@@ -295,7 +295,6 @@ const io = new Server(server, {
 
 const upload = multer({ storage: multer.memoryStorage() });
 
-// Връзка с MongoDB Atlas
 mongoose
   .connect(mongoUri)
   .then(() => {
@@ -305,7 +304,6 @@ mongoose
     console.log('Error connecting to MongoDB', error);
   });
 
-// Функция за генериране на JWT токен
 const generateToken = (user) => {
   const payload = {
     userId: user._id,
@@ -314,7 +312,6 @@ const generateToken = (user) => {
   return jwt.sign(payload, jwtSecret || 'fallback-dev-secret-change-me', { expiresIn: '7d' });
 };
 
-// Записване на FCM токен за потребител
 app.post('/save-fcm-token', async (req, res) => {
   try {
     const { userId, fcmToken } = req.body;
@@ -333,7 +330,6 @@ app.post('/save-fcm-token', async (req, res) => {
   }
 });
 
-// Записване на HMS токен за потребител (Huawei устройства без GMS)
 app.post('/save-hms-token', async (req, res) => {
   try {
     const { userId, hmsToken } = req.body;
@@ -352,7 +348,6 @@ app.post('/save-hms-token', async (req, res) => {
   }
 });
 
-// Обобщение на непрочетени съобщения за потребител (полезно при отваряне на приложението)
 app.get('/unread-summary/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
@@ -419,7 +414,6 @@ app.get('/unread-summary/:userId', async (req, res) => {
   }
 });
 
-// 0. Endpoint за качване на снимка в Cloudinary
 app.post('/upload', upload.single('image'), async (req, res) => {
   try {
     if (!req.file) {
@@ -447,7 +441,6 @@ app.post('/upload', upload.single('image'), async (req, res) => {
   }
 });
 
-// 1. Endpoint за взимане на потребител
 app.get('/users/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
@@ -493,7 +486,6 @@ app.get('/users/:userId', async (req, res) => {
   }
 });
 
-// 2. Endpoint за обновяване на възрастов диапазон
 app.put('/update-age-range', async (req, res) => {
   try {
     const { userId, minAge, maxAge } = req.body;
@@ -601,7 +593,6 @@ const sendReportNotificationEmail = async ({
   }
 };
 
-// Забравена парола — изпращане на 6-цифрен код по имейл през Brevo HTTPS API
 app.post('/forgot-password', async (req, res) => {
   try {
     const email = String(req.body?.email || '').trim().toLowerCase();
@@ -669,7 +660,6 @@ app.post('/forgot-password', async (req, res) => {
   }
 });
 
-// Забравена парола — потвърждаване на кода и задаване на нова парола
 app.post('/reset-password', async (req, res) => {
   try {
     const email = String(req.body?.email || '').trim().toLowerCase();
@@ -715,7 +705,6 @@ app.post('/reset-password', async (req, res) => {
   }
 });
 
-// 3. Login endpoint
 app.post('/login', async (req, res) => {
   try {
     const email = String(req.body?.email || '').trim().toLowerCase();
@@ -779,7 +768,6 @@ function isValidBirthDate(dateInput) {
   return age >= 18;
 }
 
-// 4. Endpoint за регистрация на нов потребител
 app.post('/register', async (req, res) => {
   try {
     const userData = {
@@ -828,7 +816,6 @@ app.post('/register', async (req, res) => {
   }
 });
 
-// 4b. Google Sign-In / Registration endpoint
 app.post('/auth/google', async (req, res) => {
   try {
     const { email, name, firstName, photo, googleId } = req.body;
@@ -883,7 +870,6 @@ app.post('/auth/google', async (req, res) => {
   }
 });
 
-// 5. Matches endpoint (Точно 3 фиксирани дневни предложения за деня)
 app.get('/matches', async (req, res) => {
   try {
     const { userId } = req.query;
@@ -938,9 +924,8 @@ app.get('/matches', async (req, res) => {
   }
 });
 
-// 6. Extra matches endpoint (До 5 бонус предложения на 4 часа с пълно зануляване след изтичане)
 const EXTRA_LIMIT = 5;
-const EXTRA_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+const EXTRA_COOLDOWN_MS = 60 * 1000;
 
 app.post('/matches/extra/reset', async (req, res) => {
   try {
@@ -994,7 +979,6 @@ app.get('/matches/extra', async (req, res) => {
       ? Number(currentUser.extraCooldownEndTime)
       : null;
 
-    // Първа проверка още при влизане: ако 4-часовият период е изтекъл или е стигнат лимит без активен cooldown, нулираме напълно
     const cooldownExpired = cooldownEnd && !Number.isNaN(cooldownEnd) && now >= cooldownEnd;
     const stuckAtLimitWithoutCooldown =
       (currentUser.extraMatchesUnlocked || 0) >= EXTRA_LIMIT && !cooldownEnd;
@@ -1122,7 +1106,6 @@ app.get('/matches/extra', async (req, res) => {
   }
 });
 
-// 7. Like profile
 app.post('/like-profile', async (req, res) => {
   try {
     const { userId, likedUserId, image, comment } = req.body;
@@ -1138,7 +1121,6 @@ app.post('/like-profile', async (req, res) => {
   }
 });
 
-// Тестова търсачка по име (за лесно намиране и тест на чата)
 app.get('/search-users', async (req, res) => {
   try {
     const { q, userId } = req.query;
@@ -1172,7 +1154,6 @@ app.get('/search-users', async (req, res) => {
   }
 });
 
-// 8. Received likes (филтрирано по предпочитания за срещи на текущия потребител)
 app.get('/received-likes/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
@@ -1203,7 +1184,6 @@ app.get('/received-likes/:userId', async (req, res) => {
   }
 });
 
-// 9. Create match
 app.post('/create-match', async (req, res) => {
   try {
     const { currentUserId, selectedUserId } = req.body;
@@ -1223,7 +1203,6 @@ app.post('/create-match', async (req, res) => {
   }
 });
 
-// 10. Get matches
 app.get('/get-matches/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
@@ -1291,7 +1270,6 @@ app.get('/get-matches/:userId', async (req, res) => {
   }
 });
 
-// 11. Chat create
 app.post('/chat/create', async (req, res) => {
   try {
     const senderId = req.body.senderId || req.body.sender;
@@ -1330,7 +1308,6 @@ app.post('/chat/create', async (req, res) => {
   }
 });
 
-// 12. Messages post (Създаване на мач при първо съобщение)
 app.post('/messages', async (req, res) => {
   try {
     const { senderId, receiverId, message, chatId, messageType } = req.body;
@@ -1368,7 +1345,6 @@ app.post('/messages', async (req, res) => {
   }
 });
 
-// 13. Messages get
 app.get('/messages', async (req, res) => {
   try {
     const { senderId, receiverId } = req.query;
@@ -1384,7 +1360,6 @@ app.get('/messages', async (req, res) => {
   }
 });
 
-// 13b. Маркиране на съобщенията като прочетени + запис на последно влизане в чата
 app.put('/messages/read', async (req, res) => {
   try {
     const { senderId, receiverId } = req.body;
@@ -1419,7 +1394,6 @@ app.put('/messages/read', async (req, res) => {
   }
 });
 
-// Socket.IO
 io.on('connection', (socket) => {
   console.log('a user is connected');
 
@@ -1489,7 +1463,6 @@ io.on('connection', (socket) => {
   });
 });
 
-// 14. Endpoint за изтриване на чат и връщане към предложенията
 app.post('/chat/delete', async (req, res) => {
   try {
     const { currentUserId, targetUserId } = req.body;
@@ -1530,7 +1503,6 @@ app.post('/chat/delete', async (req, res) => {
   }
 });
 
-// 15. Endpoint за блокиране на потребител
 app.post('/user/block', async (req, res) => {
   try {
     const { currentUserId, targetUserId } = req.body;
@@ -1565,7 +1537,6 @@ app.post('/user/block', async (req, res) => {
   }
 });
 
-// 15b. Endpoint за докладване на потребител
 const ReportSchema = new mongoose.Schema(
   {
     reporterId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -1615,7 +1586,6 @@ app.post('/user/report', async (req, res) => {
   }
 });
 
-// 16. Endpoint за взимане на профили за Zitora секцията
 app.get('/zitora-profiles', async (req, res) => {
   try {
     const { userId } = req.query;
@@ -1641,7 +1611,6 @@ app.get('/zitora-profiles', async (req, res) => {
   }
 });
 
-// 17. Endpoint за отчитане на хвърляне на монета в Zitora с дневен лимит (до 5)
 app.post('/zitora-toss', async (req, res) => {
   try {
     const { userId } = req.body;
@@ -1681,7 +1650,6 @@ app.post('/zitora-toss', async (req, res) => {
   }
 });
 
-// 19. Смяна на парола от профила (изисква текуща парола)
 app.post('/change-password', async (req, res) => {
   try {
     const { userId, currentPassword, newPassword } = req.body;
@@ -1714,7 +1682,6 @@ app.post('/change-password', async (req, res) => {
   }
 });
 
-// 20. Пълно изтриване на акаунт и свързаните данни
 app.delete('/delete-account/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
@@ -1751,7 +1718,6 @@ app.delete('/delete-account/:userId', async (req, res) => {
   }
 });
 
-// 18. Endpoint за обновяване на профила
 app.put('/update-profile/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
