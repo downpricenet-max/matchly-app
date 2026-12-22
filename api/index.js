@@ -1792,7 +1792,56 @@ app.put('/update-profile/:userId', async (req, res) => {
 app.get('/', (req, res) => {
   res.status(200).json({ status: 'ok', service: 'matchly-api' });
 });
+app.get('/delete-account-info', (req, res) => {
+  res.status(200).type('html').send(`<!DOCTYPE html>
+<html lang="bg">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Изтриване на акаунт и данни — Matchly</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 720px;
+      margin: 40px auto;
+      padding: 0 20px;
+      line-height: 1.6;
+      color: #222;
+    }
+    h1, h2 { color: #1a1625; }
+    .box {
+      background: #f6f4fa;
+      border-left: 4px solid #9b51e0;
+      padding: 14px 18px;
+      margin: 18px 0;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Изтриване на акаунт и данни — Matchly</h1>
+  <p>Потребителите на <strong>Matchly</strong> могат да изтрият своя акаунт и свързаните с него данни по два начина:</p>
 
+  <div class="box">
+    <h2>1. Директно в приложението</h2>
+    <p>Влезте в своя профил в приложението Matchly, отворете настройките на акаунта и изберете опцията за изтриване на акаунт. Изтриването премахва акаунта и свързаните с него данни от активната система.</p>
+  </div>
+
+  <div class="box">
+    <h2>2. Чрез заявка по имейл</h2>
+    <p>Ако нямате достъп до приложението или предпочитате да подадете заявка ръчно, изпратете имейл до <a href="mailto:matchly.bg@gmail.com">matchly.bg@gmail.com</a> от имейл адреса, с който сте регистрирани, със тема <em>„Заявка за изтриване на акаунт — Matchly“</em>. Заявките се обработват в срок до 7 дни.</p>
+  </div>
+
+  <h2>Какви данни се изтриват</h2>
+  <ul>
+    <li>Профилна информация (име, възраст/дата на раждане, пол, населено място, предпочитания и снимки).</li>
+    <li>Списъци с харесвания, мачове, дневни и допълнителни предложения и блокирания.</li>
+    <li>Чат съобщения, разменени с други потребители.</li>
+  </ul>
+  <p>След приключване на изтриването профилът не може да бъде възстановен. Минимални технически записи за сигурност или предотвратяване на злоупотреби могат да бъдат запазени само ако това се изисква по закон или за защита на платформата.</p>
+</body>
+</html>`);
+});
 server.listen(port, '0.0.0.0', () => {
   console.log(`Server is running on port ${port} for all network devices`);
 });
