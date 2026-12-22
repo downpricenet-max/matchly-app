@@ -510,6 +510,80 @@ const mailTransporter =
       })
     : null;
 
+const sendReportNotificationEmail = async ({
+  reportId,
+  reporterId,
+  reportedUserId,
+  reason,
+  details,
+}) => {
+  if (!process.env.BREVO_API_KEY) {
+    console.log('[MODERATION] Липсва BREVO_API_KEY — сигналът е записан само в MongoDB:', {
+      reportId,
+      reporterId,
+      reportedUserId,
+      reason,
+    });
+    return;
+  }
+
+  const alertRecipient = (process.env.MODERATION_ALERT_EMAIL || 'matchly.bg@gmail.com').trim();
+  const senderEmail = (process.env.BREVO_SENDER_EMAIL || 'matchly.bg@gmail.com').trim();
+
+  const [reporter, reportedUser] = await Promise.all([
+    User.findById(reporterId).select('firstName name email').lean().catch(() => null),
+    User.findById(reportedUserId).select('firstName name email gender age').lean().catch(() => null),
+  ]);
+
+  const reporterLabel = reporter
+    ? `${reporter.firstName || reporter.name || 'Без име'} (${reporter._id})`
+    : String(reporterId);
+  const reportedLabel = reportedUser
+    ? `${reportedUser.firstName || reportedUser.name || 'Без име'} (${reportedUser._id})`
+    : String(reportedUserId);
+
+  const textContent = [
+    'Получено е ново докладване в Matchly.',
+    `ID на сигнала: ${reportId}`,
+    `Причина: ${reason}`,
+    `Детайли: ${details || 'Няма'}`,
+    `Докладвал: ${reporterLabel}`,
+    `Докладван потребител: ${reportedLabel}`,
+  ].join('\n');
+
+  const htmlContent = `
+    <div style="font-family: Arial, sans-serif; line-height: 1.5;">
+      <h3>Ново докладване — Matchly</h3>
+      <p><strong>Причина:</strong> ${String(reason)}</p>
+      <p><strong>Докладван потребител:</strong> ${reportedLabel}</p>
+      <p><strong>Докладвал:</strong> ${reporterLabel}</p>
+      <p><strong>Детайли:</strong> ${details ? String(details) : 'Няма'}</p>
+      <p><strong>ID на сигнала:</strong> ${String(reportId)}</p>
+    </div>
+  `;
+
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'api-key': process.env.BREVO_API_KEY.trim(),
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      sender: { name: 'Matchly Moderation', email: senderEmail },
+      to: [{ email: alertRecipient }],
+      subject: `[Matchly] Ново докладване: ${String(reason)}`,
+      textContent,
+      htmlContent,
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`Brevo moderation email (${response.status}): ${errText}`);
+  }
+};
+
 // Забравена парола — изпращане на 6-цифрен код по имейл през Brevo HTTPS API
 app.post('/forgot-password', async (req, res) => {
   try {
@@ -1473,6 +1547,7 @@ app.post('/user/block', async (req, res) => {
     return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
   }
 });
+
 // 15b. Endpoint за докладване на потребител
 const ReportSchema = new mongoose.Schema(
   {
@@ -1497,11 +1572,21 @@ app.post('/user/report', async (req, res) => {
       return res.status(400).json({ message: 'Не можете да докладвате собствения си профил.' });
     }
 
-    await ReportModel.create({
+    const createdReport = await ReportModel.create({
       reporterId,
       reportedUserId,
       reason: String(reason).slice(0, 120),
       details: details ? String(details).slice(0, 500) : '',
+    });
+
+    sendReportNotificationEmail({
+      reportId: createdReport._id,
+      reporterId,
+      reportedUserId,
+      reason: createdReport.reason,
+      details: createdReport.details,
+    }).catch((mailErr) => {
+      console.error('Грешка при пращане на имейл за докладване:', mailErr.message);
     });
 
     return res.status(201).json({
@@ -1512,6 +1597,7 @@ app.post('/user/report', async (req, res) => {
     return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
   }
 });
+
 // 16. Endpoint за взимане на профили за Zitora секцията
 app.get('/zitora-profiles', async (req, res) => {
   try {
