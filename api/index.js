@@ -16,7 +16,7 @@ import crypto from 'crypto';
 
 import User from './models/user.js';
 import MessageModel from './models/message.js';
-import eventRoutes from './routes/events.js';
+import eventRoutes from './routes/events.js';[cite: 1]
 
 const require = createRequire(import.meta.url);
 
@@ -454,6 +454,23 @@ app.get('/users/:userId', async (req, res) => {
     let user = await User.findById(userId);
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
+    }
+
+    const now = Date.now();
+    const cooldownEnd = user.extraCooldownEndTime ? Number(user.extraCooldownEndTime) : null;
+    if (cooldownEnd && !Number.isNaN(cooldownEnd) && now >= cooldownEnd) {
+      user = await User.findByIdAndUpdate(
+        userId,
+        {
+          $set: {
+            extraMatchesUnlocked: 0,
+            extraMatches: [],
+            extraCooldownEndTime: null,
+            lastExtraMatchDate: '',
+          },
+        },
+        { new: true }
+      );
     }
 
     const today = new Date().toDateString();
@@ -921,7 +938,7 @@ app.get('/matches', async (req, res) => {
   }
 });
 
-// 6. Extra matches endpoint (Лимит 5 на 4 часа — само за допълнителните предложения)
+// 6. Extra matches endpoint (До 5 бонус предложения на 4 часа с пълно зануляване след изтичане)
 const EXTRA_LIMIT = 5;
 const EXTRA_COOLDOWN_MS = 4 * 60 * 60 * 1000;
 
@@ -939,6 +956,7 @@ app.post('/matches/extra/reset', async (req, res) => {
           extraMatchesUnlocked: 0,
           extraMatches: [],
           extraCooldownEndTime: null,
+          lastExtraMatchDate: '',
         },
       },
       { new: true }
@@ -972,19 +990,16 @@ app.get('/matches/extra', async (req, res) => {
     }
 
     const now = Date.now();
-    let extraUnlocked = currentUser.extraMatchesUnlocked || 0;
-    let currentExtraIds = (currentUser.extraMatches || []).map((id) => id.toString());
-
     const cooldownEnd = currentUser.extraCooldownEndTime
       ? Number(currentUser.extraCooldownEndTime)
       : null;
 
+    // Първа проверка още при влизане: ако 4-часовият период е изтекъл или е стигнат лимит без активен cooldown, нулираме напълно
     const cooldownExpired = cooldownEnd && !Number.isNaN(cooldownEnd) && now >= cooldownEnd;
-    const stuckAtLimitWithoutCooldown = extraUnlocked >= EXTRA_LIMIT && !cooldownEnd;
+    const stuckAtLimitWithoutCooldown =
+      (currentUser.extraMatchesUnlocked || 0) >= EXTRA_LIMIT && !cooldownEnd;
 
     if (cooldownExpired || stuckAtLimitWithoutCooldown) {
-      extraUnlocked = 0;
-      currentExtraIds = [];
       currentUser = await User.findByIdAndUpdate(
         userId,
         {
@@ -992,11 +1007,15 @@ app.get('/matches/extra', async (req, res) => {
             extraMatchesUnlocked: 0,
             extraMatches: [],
             extraCooldownEndTime: null,
+            lastExtraMatchDate: '',
           },
         },
         { new: true }
       );
     }
+
+    let extraUnlocked = currentUser.extraMatchesUnlocked || 0;
+    let currentExtraIds = (currentUser.extraMatches || []).map((id) => id.toString());
 
     console.log('EXTRA CHECK ->', {
       userId: String(userId),
@@ -1245,8 +1264,6 @@ app.get('/get-matches/:userId', async (req, res) => {
         const lastMsgTime = lastTime ? new Date(lastTime).getTime() : 0;
         const lastReadTime = getLastReadTimestamp(user, matchIdStr);
 
-        // Непрочетено е само ако последното съобщение е от събеседника
-        // И не съм влизал в чата след него (lastMsgTime > lastReadTime)
         const hasUnread = Boolean(
           lastMsg &&
           lastSenderIdStr === matchIdStr &&
