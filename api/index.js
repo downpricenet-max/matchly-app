@@ -925,7 +925,7 @@ app.get('/matches', async (req, res) => {
 });
 
 const EXTRA_LIMIT = 5;
-const EXTRA_COOLDOWN_MS = 60 * 1000;
+const EXTRA_COOLDOWN_MS = 4 * 60 * 60 * 1000;
 
 app.post('/matches/extra/reset', async (req, res) => {
   try {
