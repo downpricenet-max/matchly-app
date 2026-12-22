@@ -1473,7 +1473,45 @@ app.post('/user/block', async (req, res) => {
     return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
   }
 });
+// 15b. Endpoint за докладване на потребител
+const ReportSchema = new mongoose.Schema(
+  {
+    reporterId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    reportedUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    reason: { type: String, required: true, trim: true },
+    details: { type: String, default: '', trim: true },
+  },
+  { timestamps: true }
+);
+const ReportModel = mongoose.models.Report || mongoose.model('Report', ReportSchema);
 
+app.post('/user/report', async (req, res) => {
+  try {
+    const { reporterId, reportedUserId, reason, details } = req.body;
+
+    if (!reporterId || !reportedUserId || !reason) {
+      return res.status(400).json({ message: 'Липсват задължителни данни за докладване.' });
+    }
+
+    if (String(reporterId) === String(reportedUserId)) {
+      return res.status(400).json({ message: 'Не можете да докладвате собствения си профил.' });
+    }
+
+    await ReportModel.create({
+      reporterId,
+      reportedUserId,
+      reason: String(reason).slice(0, 120),
+      details: details ? String(details).slice(0, 500) : '',
+    });
+
+    return res.status(201).json({
+      message: 'Сигналът е изпратен успешно. Екипът ни ще го прегледа.',
+    });
+  } catch (error) {
+    console.error('Грешка при докладване:', error);
+    return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
+  }
+});
 // 16. Endpoint за взимане на профили за Zitora секцията
 app.get('/zitora-profiles', async (req, res) => {
   try {
