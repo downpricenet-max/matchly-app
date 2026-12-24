@@ -1312,6 +1312,8 @@ app.post('/messages', async (req, res) => {
   try {
     const { senderId, receiverId, message, chatId, messageType } = req.body;
     const finalMessageText = message || req.body.messageText;
+    const resolvedType = req.body.type === 'gif' || messageType === 'gif' ? 'gif' : 'text';
+    const resolvedGifUrl = resolvedType === 'gif' ? String(req.body.gifUrl || '') : '';
 
     await User.findByIdAndUpdate(senderId, {
       $addToSet: { matches: receiverId },
@@ -1323,9 +1325,11 @@ app.post('/messages', async (req, res) => {
     const newMessage = new MessageModel({
       senderId,
       receiverId,
-      message: finalMessageText,
+      message: resolvedType === 'gif' ? (finalMessageText || '[GIF]') : finalMessageText,
+      type: resolvedType,
+      gifUrl: resolvedGifUrl,
       chatId,
-      messageType,
+      messageType: messageType || resolvedType,
       status: 'sent',
     });
 
@@ -1394,6 +1398,58 @@ app.put('/messages/read', async (req, res) => {
   }
 });
 
+app.post('/messages/react', async (req, res) => {
+  try {
+    const { messageId, userId, emoji } = req.body;
+    if (!messageId || !userId || !emoji) {
+      return res.status(400).json({ message: 'Липсват messageId, userId или emoji' });
+    }
+
+    const msgDoc = await MessageModel.findById(messageId);
+    if (!msgDoc) {
+      return res.status(404).json({ message: 'Съобщението не е намерено' });
+    }
+
+    const currentReactions = Array.isArray(msgDoc.reactions) ? [...msgDoc.reactions] : [];
+    const userStr = String(userId);
+    const existingIdx = currentReactions.findIndex((r) => String(r.userId) === userStr);
+
+    if (existingIdx >= 0) {
+      if (currentReactions[existingIdx].emoji === emoji) {
+        currentReactions.splice(existingIdx, 1);
+      } else {
+        currentReactions[existingIdx] = { userId: userStr, emoji: String(emoji) };
+      }
+    } else {
+      currentReactions.push({ userId: userStr, emoji: String(emoji) });
+    }
+
+    msgDoc.reactions = currentReactions;
+    await msgDoc.save();
+
+    if (msgDoc.receiverId) {
+      io.to(String(msgDoc.receiverId)).emit('messageReactionUpdated', {
+        messageId: String(msgDoc._id),
+        reactions: currentReactions,
+      });
+    }
+    if (msgDoc.senderId) {
+      io.to(String(msgDoc.senderId)).emit('messageReactionUpdated', {
+        messageId: String(msgDoc._id),
+        reactions: currentReactions,
+      });
+    }
+
+    return res.status(200).json({
+      messageId: String(msgDoc._id),
+      reactions: currentReactions,
+    });
+  } catch (error) {
+    console.error('Грешка в /messages/react:', error);
+    return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
+  }
+});
+
 io.on('connection', (socket) => {
   console.log('a user is connected');
 
@@ -1405,7 +1461,10 @@ io.on('connection', (socket) => {
 
   socket.on('sendMessage', async (data) => {
     try {
-      const { senderId, receiverId, message } = data;
+      const { senderId, receiverId, message, type, gifUrl } = data;
+      const resolvedType = type === 'gif' ? 'gif' : 'text';
+      const resolvedGifUrl = resolvedType === 'gif' ? String(gifUrl || '') : '';
+
       await User.findByIdAndUpdate(senderId, {
         $addToSet: { matches: receiverId },
       });
@@ -1416,7 +1475,9 @@ io.on('connection', (socket) => {
       const newMessage = new MessageModel({
         senderId,
         receiverId,
-        message,
+        message: resolvedType === 'gif' ? (message || '[GIF]') : message,
+        type: resolvedType,
+        gifUrl: resolvedGifUrl,
         status: 'sent',
       });
       await newMessage.save();
@@ -1436,6 +1497,14 @@ io.on('connection', (socket) => {
     } catch (error) {
       console.log('Error handling socket messages:', error);
     }
+  });
+
+  socket.on('messageReaction', ({ messageId, receiverId, reactions }) => {
+    if (!messageId || !receiverId) return;
+    io.to(String(receiverId)).emit('messageReactionUpdated', {
+      messageId: String(messageId),
+      reactions: Array.isArray(reactions) ? reactions : [],
+    });
   });
 
   socket.on('markAsRead', async ({ senderId, receiverId }) => {
