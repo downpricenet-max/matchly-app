@@ -1812,7 +1812,7 @@ app.get('/child-safety', (req, res) => {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Matchly — Стандарти за безопасност на децата (CSAE / CSAM)</title>
+  <title>Matchly — Стандарти за безопасност на децата / Child Safety Standards (CSAE / CSAM)</title>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -1860,6 +1860,11 @@ app.get('/child-safety', (req, res) => {
       padding: 16px;
       margin-top: 12px;
     }
+    .divider {
+      border: 0;
+      border-top: 1px solid #3e2f5c;
+      margin: 36px 0;
+    }
     a {
       color: #d4a5ff;
     }
@@ -1867,12 +1872,13 @@ app.get('/child-safety', (req, res) => {
 </head>
 <body>
   <div class="container">
+    <!-- BULGARIAN VERSION -->
     <span class="badge">MATCHLY • БЕЗОПАСНОСТ НА ДЕЦАТА</span>
     <h1>Стандарти срещу сексуално насилие и експлоатация на деца (CSAE / CSAM)</h1>
     <p>
       Приложението <strong>Matchly</strong> има политика на нулева толерантност към сексуалното насилие
       и сексуалната експлоатация на деца (<strong>CSAE</strong>), както и към материалите със сексуално
-      насилие над деца (<strong>CSAM</strong>). Matchly е предназначено само за пълнолетни потребители.
+      насилие над деца (<strong>CSAM</strong>). Matchly е предназначено само за пълнолетни потребители (18+).
     </p>
 
     <h2>1. Забранено поведение и съдържание</h2>
@@ -1905,11 +1911,52 @@ app.get('/child-safety', (req, res) => {
         <a href="mailto:matchly.bg@gmail.com">matchly.bg@gmail.com</a>
       </p>
     </div>
+
+    <hr class="divider" />
+
+    <!-- ENGLISH VERSION -->
+    <span class="badge">MATCHLY • CHILD SAFETY STANDARDS</span>
+    <h1>Standards Against Child Sexual Abuse and Exploitation (CSAE / CSAM)</h1>
+    <p>
+      The <strong>Matchly</strong> app maintains a zero-tolerance policy toward Child Sexual Abuse and
+      Exploitation (<strong>CSAE</strong>) and Child Sexual Abuse Material (<strong>CSAM</strong>).
+      Matchly is intended strictly for adults (18+).
+    </p>
+
+    <h2>1. Prohibited Conduct and Content</h2>
+    <ul>
+      <li>Any form of sexual abuse, exploitation, grooming, coercion, or harassment involving minors under 18 is strictly prohibited.</li>
+      <li>Uploading, sharing, requesting, or distributing Child Sexual Abuse Material (CSAM) is strictly prohibited.</li>
+      <li>Accounts created by minors or attempts to misrepresent age are not allowed.</li>
+    </ul>
+
+    <h2>2. In-App Reporting Mechanism</h2>
+    <p>
+      Users can report concerns directly inside <strong>Matchly</strong> without leaving the app:
+    </p>
+    <ul>
+      <li>Through the options menu on any user's profile (<strong>Report Profile</strong> -> <em>Underage / Child Safety</em> or another reason, as well as <strong>Block</strong>).</li>
+      <li>Through <strong>Account Settings</strong> -> <strong>In-app feedback / report</strong>.</li>
+    </ul>
+
+    <h2>3. Enforcement and Response</h2>
+    <ul>
+      <li>All reports and detected violations related to child safety are reviewed with highest priority.</li>
+      <li>Upon confirming CSAE or CSAM, we take immediate action, including removing the content, suspending/deleting the offending account, and cooperating with relevant authorities in accordance with applicable child safety laws.</li>
+    </ul>
+
+    <h2>4. Child Safety Point of Contact</h2>
+    <div class="box">
+      <p style="margin: 0;">
+        <strong>App:</strong> Matchly<br />
+        <strong>Child Safety Contact Email:</strong>
+        <a href="mailto:matchly.bg@gmail.com">matchly.bg@gmail.com</a>
+      </p>
+    </div>
   </div>
 </body>
 </html>`);
 });
-
 app.delete('/delete-account/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
