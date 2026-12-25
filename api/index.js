@@ -1616,7 +1616,61 @@ const ReportSchema = new mongoose.Schema(
   { timestamps: true }
 );
 const ReportModel = mongoose.models.Report || mongoose.model('Report', ReportSchema);
+//Репорти и докладвания
 
+const FeedbackSchema = new mongoose.Schema(
+  {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: false },
+    message: { type: String, required: true, trim: true },
+    source: { type: String, default: 'app', trim: true },
+  },
+  { timestamps: true }
+);
+const FeedbackModel = mongoose.models.Feedback || mongoose.model('Feedback', FeedbackSchema);
+
+app.post('/feedback', async (req, res) => {
+  try {
+    const { userId, message, source } = req.body;
+    const cleanMessage = String(message || '').trim();
+
+    if (!cleanMessage) {
+      return res.status(400).json({ message: 'Моля, въведете текст на отзива или сигнала.' });
+    }
+
+    const created = await FeedbackModel.create({
+      userId: userId && mongoose.Types.ObjectId.isValid(String(userId)) ? userId : undefined,
+      message: cleanMessage.slice(0, 1000),
+      source: String(source || 'ProfileScreen').slice(0, 60),
+    });
+
+    if (process.env.BREVO_API_KEY) {
+      const alertRecipient = (process.env.MODERATION_ALERT_EMAIL || 'matchly.bg@gmail.com').trim();
+      const senderEmail = (process.env.BREVO_SENDER_EMAIL || 'matchly.bg@gmail.com').trim();
+
+      fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'api-key': process.env.BREVO_API_KEY.trim(),
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: 'Matchly Feedback', email: senderEmail },
+          to: [{ email: alertRecipient }],
+          subject: '[Matchly] Нов отзив / сигнал в приложението',
+          textContent: `ID: ${created._id}\nОт потребител: ${userId || 'Неизвестен'}\nИзточник: ${created.source}\n\nСъобщение:\n${created.message}`,
+        }),
+      }).catch((err) => console.error('Грешка при имейл за feedback:', err.message));
+    }
+
+    return res.status(201).json({
+      message: 'Благодарим! Вашият отзив беше изпратен успешно.',
+    });
+  } catch (error) {
+    console.error('Грешка в /feedback:', error);
+    return res.status(500).json({ message: 'Грешка на сървъра', error: error.message });
+  }
+});
 app.post('/user/report', async (req, res) => {
   try {
     const { reporterId, reportedUserId, reason, details } = req.body;
