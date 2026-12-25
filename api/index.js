@@ -1804,6 +1804,111 @@ app.post('/change-password', async (req, res) => {
     return res.status(500).json({ message: 'Грешка на сървъра при смяна на паролата.' });
   }
 });
+// za deca
+app.get('/child-safety', (req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  return res.status(200).send(`<!DOCTYPE html>
+<html lang="bg">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Matchly — Стандарти за безопасност на децата (CSAE / CSAM)</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #1a1625;
+      color: #f3effa;
+      line-height: 1.65;
+      margin: 0;
+      padding: 24px;
+    }
+    .container {
+      max-width: 780px;
+      margin: 0 auto;
+      background: #251e35;
+      border: 1px solid #3e2f5c;
+      border-radius: 16px;
+      padding: 28px;
+    }
+    h1, h2 {
+      color: #ffffff;
+      margin-top: 0;
+    }
+    h2 {
+      font-size: 19px;
+      margin-top: 24px;
+      color: #d4a5ff;
+    }
+    p, li {
+      color: #dfd8ee;
+      font-size: 15px;
+    }
+    .badge {
+      display: inline-block;
+      background: #9b51e0;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    .box {
+      background: #1a1625;
+      border: 1px solid #3c3254;
+      border-radius: 12px;
+      padding: 16px;
+      margin-top: 12px;
+    }
+    a {
+      color: #d4a5ff;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <span class="badge">MATCHLY • БЕЗОПАСНОСТ НА ДЕЦАТА</span>
+    <h1>Стандарти срещу сексуално насилие и експлоатация на деца (CSAE / CSAM)</h1>
+    <p>
+      Приложението <strong>Matchly</strong> има политика на нулева толерантност към сексуалното насилие
+      и сексуалната експлоатация на деца (<strong>CSAE</strong>), както и към материалите със сексуално
+      насилие над деца (<strong>CSAM</strong>). Matchly е предназначено само за пълнолетни потребители.
+    </p>
+
+    <h2>1. Забранено поведение и съдържание</h2>
+    <ul>
+      <li>Категорично се забраняват всякакво сексуално насилие, експлоатация, груминг, принуда или тормоз спрямо лица под 18 години.</li>
+      <li>Категорично се забранява качването, споделянето, търсенето или разпространението на материали със сексуално насилие над деца (CSAM).</li>
+      <li>Не се допускат профили на непълнолетни лица или опити за въвеждане в заблуждение относно възрастта.</li>
+    </ul>
+
+    <h2>2. Подаване на сигнали в приложението</h2>
+    <p>
+      Потребителите могат да подават сигнали директно в <strong>Matchly</strong> без да напускат приложението:
+    </p>
+    <ul>
+      <li>Чрез бутона за опции в детайлите на потребителски профил (<strong>Докладвай профила</strong> -> <em>Непълнолетен / Безопасност на децата</em> или друга причина, както и <strong>Блокирай</strong>).</li>
+      <li>Чрез раздела <strong>Настройки на акаунта</strong> -> <strong>Отзив / сигнал в приложението</strong>.</li>
+    </ul>
+
+    <h2>3. Мерки при сигнал или нарушение</h2>
+    <ul>
+      <li>При получен сигнал или открито нарушение профилите и съдържанието се проверяват приоритетно.</li>
+      <li>При потвърждение на CSAE / CSAM се предприемат незабавни мерки, включително премахване на съдържанието, блокиране/изтриване на акаунта и съдействие на компетентните органи съгласно приложимото законодателство.</li>
+    </ul>
+
+    <h2>4. Лице за връзка относно безопасността на децата</h2>
+    <div class="box">
+      <p style="margin: 0;">
+        <strong>Приложение:</strong> Matchly<br />
+        <strong>Имейл за контакт по безопасност на децата:</strong>
+        <a href="mailto:matchly.bg@gmail.com">matchly.bg@gmail.com</a>
+      </p>
+    </div>
+  </div>
+</body>
+</html>`);
+});
 
 app.delete('/delete-account/:userId', async (req, res) => {
   try {
