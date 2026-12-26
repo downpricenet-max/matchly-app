@@ -2133,6 +2133,3 @@ app.get('/delete-account-info', (req, res) => {
 server.listen(port, '0.0.0.0', () => {
   console.log(`Server is running on port ${port} for all network devices`);
 });
-
-
-Качи това на сървъра и рестартирай услугата, след което кажи дали има още някой бъг по екраните.
