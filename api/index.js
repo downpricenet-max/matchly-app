@@ -450,8 +450,16 @@ app.get('/users/:userId', async (req, res) => {
     }
 
     const now = Date.now();
+    const today = new Date().toDateString();
     const cooldownEnd = user.extraCooldownEndTime ? Number(user.extraCooldownEndTime) : null;
-    if (cooldownEnd && !Number.isNaN(cooldownEnd) && now >= cooldownEnd) {
+    const hasActiveCooldown = cooldownEnd && !Number.isNaN(cooldownEnd) && now < cooldownEnd;
+    const cooldownExpired = cooldownEnd && !Number.isNaN(cooldownEnd) && now >= cooldownEnd;
+    const isNewDayForExtra =
+      Boolean(user.lastExtraMatchDate) &&
+      user.lastExtraMatchDate !== today &&
+      !hasActiveCooldown;
+
+    if (cooldownExpired || isNewDayForExtra) {
       user = await User.findByIdAndUpdate(
         userId,
         {
@@ -459,14 +467,13 @@ app.get('/users/:userId', async (req, res) => {
             extraMatchesUnlocked: 0,
             extraMatches: [],
             extraCooldownEndTime: null,
-            lastExtraMatchDate: '',
+            lastExtraMatchDate: today,
           },
         },
         { new: true }
       );
     }
 
-    const today = new Date().toDateString();
     if (user.lastZitoraTossDate !== today && (user.zitoraTossCount || 0) !== 0) {
       user = await User.findByIdAndUpdate(
         userId,
@@ -941,7 +948,7 @@ app.post('/matches/extra/reset', async (req, res) => {
           extraMatchesUnlocked: 0,
           extraMatches: [],
           extraCooldownEndTime: null,
-          lastExtraMatchDate: '',
+          lastExtraMatchDate: new Date().toDateString(),
         },
       },
       { new: true }
@@ -975,15 +982,21 @@ app.get('/matches/extra', async (req, res) => {
     }
 
     const now = Date.now();
+    const today = new Date().toDateString();
     const cooldownEnd = currentUser.extraCooldownEndTime
       ? Number(currentUser.extraCooldownEndTime)
       : null;
 
+    const hasActiveCooldown = cooldownEnd && !Number.isNaN(cooldownEnd) && now < cooldownEnd;
     const cooldownExpired = cooldownEnd && !Number.isNaN(cooldownEnd) && now >= cooldownEnd;
     const stuckAtLimitWithoutCooldown =
       (currentUser.extraMatchesUnlocked || 0) >= EXTRA_LIMIT && !cooldownEnd;
+    const isNewDayForExtra =
+      Boolean(currentUser.lastExtraMatchDate) &&
+      currentUser.lastExtraMatchDate !== today &&
+      !hasActiveCooldown;
 
-    if (cooldownExpired || stuckAtLimitWithoutCooldown) {
+    if (cooldownExpired || stuckAtLimitWithoutCooldown || isNewDayForExtra) {
       currentUser = await User.findByIdAndUpdate(
         userId,
         {
@@ -991,7 +1004,7 @@ app.get('/matches/extra', async (req, res) => {
             extraMatchesUnlocked: 0,
             extraMatches: [],
             extraCooldownEndTime: null,
-            lastExtraMatchDate: '',
+            lastExtraMatchDate: today,
           },
         },
         { new: true }
@@ -1080,7 +1093,7 @@ app.get('/matches/extra', async (req, res) => {
 
     const setFields = {
       extraMatchesUnlocked: nextCount,
-      lastExtraMatchDate: new Date().toDateString(),
+      lastExtraMatchDate: today,
       extraCooldownEndTime: nextCooldownEndTime,
     };
 
@@ -2120,3 +2133,6 @@ app.get('/delete-account-info', (req, res) => {
 server.listen(port, '0.0.0.0', () => {
   console.log(`Server is running on port ${port} for all network devices`);
 });
+
+
+Качи това на сървъра и рестартирай услугата, след което кажи дали има още някой бъг по екраните.
