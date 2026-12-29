@@ -5,7 +5,6 @@ const cityPollVoteSchema = new mongoose.Schema(
     userId: {
       type: String,
       required: true,
-      unique: true,
       index: true,
     },
     city: {
@@ -16,6 +15,8 @@ const cityPollVoteSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+cityPollVoteSchema.index({ userId: 1, city: 1 }, { unique: true });
 
 const CityPollVote =
   mongoose.models.CityPollVote ||
