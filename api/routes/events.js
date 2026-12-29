@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import Event from '../models/event.js';
 import User from '../models/user.js';
+import CityPollVote from '../models/cityPoll.js';
 
 const router = Router();
 
@@ -43,6 +44,72 @@ async function requireEventEditor(req, res, next) {
     res.status(500).json({ message: 'Грешка при проверка на правата.' });
   }
 }
+
+router.post('/city-poll', async (req, res) => {
+  try {
+    const { city } = req.body || {};
+
+    if (!city || typeof city !== 'string' || !city.trim()) {
+      return res.status(400).json({ message: 'Моля, избери град.' });
+    }
+
+    const resolvedUser = await resolveUser(req);
+    const voterId = resolvedUser?._id
+      ? String(resolvedUser._id)
+      : req.body?.userId
+      ? String(req.body.userId).trim()
+      : '';
+
+    if (!voterId) {
+      return res.status(400).json({ message: 'Липсва идентификатор на потребителя.' });
+    }
+
+    const vote = await CityPollVote.findOneAndUpdate(
+      { userId: voterId },
+      { city: city.trim() },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    return res.status(200).json({
+      success: true,
+      vote,
+    });
+  } catch (err) {
+    console.error('POST /events/city-poll error:', err);
+    return res.status(500).json({ message: 'Грешка при запис на гласа.' });
+  }
+});
+
+router.get('/city-poll/results', async (req, res) => {
+  try {
+    const results = await CityPollVote.aggregate([
+      {
+        $group: {
+          _id: '$city',
+          votes: { $sum: 1 },
+        },
+      },
+      {
+        $project: {
+          _id: 0,
+          city: '$_id',
+          votes: 1,
+        },
+      },
+      { $sort: { votes: -1, city: 1 } },
+    ]);
+
+    const totalVotes = results.reduce((sum, item) => sum + item.votes, 0);
+
+    return res.status(200).json({
+      totalVotes,
+      results,
+    });
+  } catch (err) {
+    console.error('GET /events/city-poll/results error:', err);
+    return res.status(500).json({ message: 'Грешка при зареждане на резултатите.' });
+  }
+});
 
 router.get('/', async (req, res) => {
   try {
