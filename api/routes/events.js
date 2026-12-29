@@ -4,6 +4,8 @@ import User from '../models/user.js';
 import CityPollVote from '../models/cityPoll.js';
 
 const router = Router();
+// Автоматично премахва стария индекс userId_1 (за 1 глас), за да работи множественият избор
+CityPollVote.collection.dropIndex('userId_1').catch(() => {});
 
 async function resolveUser(req) {
   if (req.user) {
