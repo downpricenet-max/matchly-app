@@ -1,4 +1,4 @@
-const mongoose = require('mongoose');
+import mongoose from 'mongoose';
 
 const cityPollVoteSchema = new mongoose.Schema(
   {
@@ -17,6 +17,8 @@ const cityPollVoteSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-module.exports =
+const CityPollVote =
   mongoose.models.CityPollVote ||
   mongoose.model('CityPollVote', cityPollVoteSchema);
+
+export default CityPollVote;
