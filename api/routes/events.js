@@ -47,7 +47,7 @@ async function requireEventEditor(req, res, next) {
 
 router.post('/city-poll', async (req, res) => {
   try {
-    const { city } = req.body || {};
+    const { city, selected } = req.body || {};
 
     if (!city || typeof city !== 'string' || !city.trim()) {
       return res.status(400).json({ message: 'Моля, избери град.' });
@@ -64,14 +64,45 @@ router.post('/city-poll', async (req, res) => {
       return res.status(400).json({ message: 'Липсва идентификатор на потребителя.' });
     }
 
-    const vote = await CityPollVote.findOneAndUpdate(
-      { userId: voterId },
-      { city: city.trim() },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
+    const cleanCity = city.trim();
+    const query = { userId: voterId, city: cleanCity };
 
+    if (selected === false) {
+      await CityPollVote.deleteOne(query);
+      return res.status(200).json({
+        success: true,
+        selected: false,
+        city: cleanCity,
+      });
+    }
+
+    if (selected === true) {
+      const vote = await CityPollVote.findOneAndUpdate(
+        query,
+        { $setOnInsert: { userId: voterId, city: cleanCity } },
+        { upsert: true, new: true }
+      );
+      return res.status(200).json({
+        success: true,
+        selected: true,
+        vote,
+      });
+    }
+
+    const existing = await CityPollVote.findOne(query);
+    if (existing) {
+      await CityPollVote.deleteOne({ _id: existing._id });
+      return res.status(200).json({
+        success: true,
+        selected: false,
+        city: cleanCity,
+      });
+    }
+
+    const vote = await CityPollVote.create(query);
     return res.status(200).json({
       success: true,
+      selected: true,
       vote,
     });
   } catch (err) {
