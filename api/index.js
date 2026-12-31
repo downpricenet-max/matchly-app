@@ -293,8 +293,88 @@ const io = new Server(server, {
   },
 });
 
-const upload = multer({ storage: multer.memoryStorage() });
+// Лимит до 10 MB след компресия на клиента
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_UPLOAD_BYTES },
+});
 
+/**
+ * Проверява буфера на снимката за голота, сексуално съдържание или насилие.
+ * Връща { allowed: true } или { allowed: false, reason: '...' }.
+ */
+const moderateImageBuffer = async (fileBuffer, mimeType) => {
+  if (process.env.IMAGE_MODERATION_ENABLED !== 'true') {
+    return { allowed: true };
+  }
+
+  const apiUser =
+    process.env.SIGHTENGINE_API_USER?.trim() ||
+    process.env.IMAGE_MODERATION_URL?.trim();
+  const apiSecret =
+    process.env.SIGHTENGINE_API_SECRET?.trim() ||
+    process.env.IMAGE_MODERATION_API_KEY?.trim();
+
+  if (!apiUser || !apiSecret) {
+    console.warn('[MODERATION] Липсват SIGHTENGINE_API_USER или SIGHTENGINE_API_SECRET.');
+    return { allowed: true };
+  }
+
+  try {
+    const formData = new FormData();
+    const blob = new Blob([fileBuffer], { type: mimeType || 'image/jpeg' });
+    formData.append('media', blob, 'upload.jpg');
+    formData.append('models', 'nudity-2.1,weapon,gore-2.0');
+    formData.append('api_user', apiUser);
+    formData.append('api_secret', apiSecret);
+
+    const response = await fetch('https://api.sightengine.com/1.0/check.json', {
+      method: 'POST',
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      console.warn(`[MODERATION] Sightengine HTTP ${response.status} — пропускаме проверката:`, errText);
+      return { allowed: true };
+    }
+
+    const data = await response.json().catch(() => null);
+    if (!data || data.status !== 'success') {
+      console.warn('[MODERATION] Неуспешен отговор от Sightengine — пропускаме проверката:', data);
+      return { allowed: true };
+    }
+
+    const nudity = data.nudity || {};
+    const hasExplicitNudity =
+      (nudity.sexual_activity ?? 0) > 0.5 ||
+      (nudity.sexual_display ?? 0) > 0.5 ||
+      (nudity.erotica ?? 0) > 0.65;
+
+    const weaponScore = data.weapon?.classes
+      ? Math.max(
+          data.weapon.classes.firearm ?? 0,
+          data.weapon.classes.knife ?? 0
+        )
+      : 0;
+    const hasWeapon = weaponScore > 0.7;
+
+    const hasGore = (data.gore?.prob ?? 0) > 0.6;
+
+    if (hasExplicitNudity || hasWeapon || hasGore) {
+      return {
+        allowed: false,
+        reason: 'Снимката съдържа неподходящо съдържание (голота, насилие или оръжие).',
+      };
+    }
+
+    return { allowed: true };
+  } catch (err) {
+    console.warn('[MODERATION] Грешка при заявка към Sightengine — пропускаме проверката:', err.message);
+    return { allowed: true };
+  }
+};
 mongoose
   .connect(mongoUri)
   .then(() => {
@@ -414,31 +494,55 @@ app.get('/unread-summary/:userId', async (req, res) => {
   }
 });
 
-app.post('/upload', upload.single('image'), async (req, res) => {
-  try {
-    if (!req.file) {
-      return res.status(400).json({ message: 'Липсва файл за качване' });
-    }
-
-    const result = await new Promise((resolve, reject) => {
-      const stream = cloudinary.uploader.upload_stream(
-        { folder: 'sparkmate/users' },
-        (error, uploadResult) => {
-          if (error) return reject(error);
-          resolve(uploadResult);
+app.post('/upload', (req, res) => {
+  upload.single('image')(req, res, async (multerErr) => {
+    try {
+      if (multerErr) {
+        if (multerErr.code === 'LIMIT_FILE_SIZE') {
+          return res.status(400).json({
+            message: 'Снимката надвишава максималния размер от 10 MB.',
+          });
         }
-      );
-      stream.end(req.file.buffer);
-    });
+        return res.status(400).json({
+          message: multerErr.message || 'Невалиден файл за качване.',
+        });
+      }
 
-    return res.status(200).json({ url: result.secure_url });
-  } catch (error) {
-    console.error('Грешка при качване в Cloudinary:', error);
-    return res.status(500).json({
-      message: 'Неуспешно качване на снимката',
-      error: error.message,
-    });
-  }
+      if (!req.file) {
+        return res.status(400).json({ message: 'Липсва файл за качване' });
+      }
+
+      if (!String(req.file.mimetype || '').startsWith('image/')) {
+        return res.status(400).json({ message: 'Позволени са само изображения.' });
+      }
+
+      const moderation = await moderateImageBuffer(req.file.buffer, req.file.mimetype);
+      if (!moderation.allowed) {
+        return res.status(400).json({
+          message: moderation.reason || 'Снимката не отговаря на правилата на приложението.',
+        });
+      }
+
+      const result = await new Promise((resolve, reject) => {
+        const stream = cloudinary.uploader.upload_stream(
+          { folder: 'sparkmate/users' },
+          (error, uploadResult) => {
+            if (error) return reject(error);
+            resolve(uploadResult);
+          }
+        );
+        stream.end(req.file.buffer);
+      });
+
+      return res.status(200).json({ url: result.secure_url });
+    } catch (error) {
+      console.error('Грешка при качване / модерация на снимка:', error);
+      return res.status(500).json({
+        message: 'Неуспешно качване на снимката',
+        error: error.message,
+      });
+    }
+  });
 });
 
 app.get('/users/:userId', async (req, res) => {
