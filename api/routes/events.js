@@ -224,18 +224,6 @@ router.post('/:id/rsvp', async (req, res) => {
     res.status(500).json({ message: 'Грешка при записване за събитие.' });
   }
 });
-// DELETE /api/events/:id (само за admin и event_editor)
-router.delete('/:id', requireEventEditor, async (req, res) => {
-  try {
-    const deleted = await Event.findByIdAndDelete(req.params.id);
-    if (!deleted) {
-      return res.status(404).json({ message: 'Събитието не е намерено.' });
-    }
-    res.json({ message: 'Събитието е изтрито успешно.', id: deleted._id });
-  } catch (err) {
-    console.error('DELETE /events/:id error:', err);
-    res.status(500).json({ message: 'Грешка при изтриване на събитие.' });
-  }
-});
+
 
 module.exports = router;
