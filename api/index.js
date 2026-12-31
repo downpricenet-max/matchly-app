@@ -301,11 +301,12 @@ const upload = multer({
 });
 
 /**
- * Проверява буфера на снимката за голота, сексуално съдържание или насилие.
+ * Проверява буфера на снимката за голота, сексуално съдържание, оръжие или насилие.
  * Връща { allowed: true } или { allowed: false, reason: '...' }.
  */
 const moderateImageBuffer = async (fileBuffer, mimeType) => {
   if (process.env.IMAGE_MODERATION_ENABLED !== 'true') {
+    console.log('[MODERATION] Пропуснато: IMAGE_MODERATION_ENABLED не е "true".');
     return { allowed: true };
   }
 
@@ -341,16 +342,29 @@ const moderateImageBuffer = async (fileBuffer, mimeType) => {
     }
 
     const data = await response.json().catch(() => null);
+    console.log('[MODERATION RESULT]', JSON.stringify(data));
+
     if (!data || data.status !== 'success') {
       console.warn('[MODERATION] Неуспешен отговор от Sightengine — пропускаме проверката:', data);
       return { allowed: true };
     }
 
     const nudity = data.nudity || {};
+    const sexualActivity = nudity.sexual_activity ?? 0;
+    const sexualDisplay = nudity.sexual_display ?? 0;
+    const erotica = nudity.erotica ?? 0;
+    const verySuggestive = nudity.very_suggestive ?? 0;
+    const suggestive = nudity.suggestive ?? 0;
+    const rawNudity = nudity.raw ?? 0;
+
+    // По-строги прагове за сексуално съдържание / голота
     const hasExplicitNudity =
-      (nudity.sexual_activity ?? 0) > 0.5 ||
-      (nudity.sexual_display ?? 0) > 0.5 ||
-      (nudity.erotica ?? 0) > 0.65;
+      sexualActivity > 0.35 ||
+      sexualDisplay > 0.35 ||
+      erotica > 0.45 ||
+      verySuggestive > 0.6 ||
+      rawNudity > 0.65 ||
+      suggestive > 0.85;
 
     const weaponScore = data.weapon?.classes
       ? Math.max(
@@ -358,11 +372,21 @@ const moderateImageBuffer = async (fileBuffer, mimeType) => {
           data.weapon.classes.knife ?? 0
         )
       : 0;
-    const hasWeapon = weaponScore > 0.7;
+    const hasWeapon = weaponScore > 0.65;
 
     const hasGore = (data.gore?.prob ?? 0) > 0.6;
 
     if (hasExplicitNudity || hasWeapon || hasGore) {
+      console.log('[MODERATION BLOCKED]', {
+        sexualActivity,
+        sexualDisplay,
+        erotica,
+        verySuggestive,
+        suggestive,
+        rawNudity,
+        weaponScore,
+        goreProb: data.gore?.prob ?? 0,
+      });
       return {
         allowed: false,
         reason: 'Снимката съдържа неподходящо съдържание (голота, насилие или оръжие).',
