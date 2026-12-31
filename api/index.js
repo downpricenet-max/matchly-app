@@ -304,6 +304,11 @@ const upload = multer({
  * Проверява буфера на снимката за голота, сексуално съдържание, оръжие или насилие.
  * Връща { allowed: true } или { allowed: false, reason: '...' }.
  */
+/**
+ * Проверява буфера на снимката за явно сексуално съдържание, оръжие или насилие,
+ * като пропуска нормални снимки (включително по бански за жени и мъже).
+ * Връща { allowed: true } или { allowed: false, reason: '...' }.
+ */
 const moderateImageBuffer = async (fileBuffer, mimeType) => {
   if (process.env.IMAGE_MODERATION_ENABLED !== 'true') {
     console.log('[MODERATION] Пропуснато: IMAGE_MODERATION_ENABLED не е "true".');
@@ -357,14 +362,14 @@ const moderateImageBuffer = async (fileBuffer, mimeType) => {
     const suggestive = nudity.suggestive ?? 0;
     const rawNudity = nudity.raw ?? 0;
 
-    // По-строги прагове за сексуално съдържание / голота
+    // По-умерени прагове, за да минават снимки по бански (жени и мъже)
     const hasExplicitNudity =
-      sexualActivity > 0.35 ||
-      sexualDisplay > 0.35 ||
-      erotica > 0.45 ||
-      verySuggestive > 0.6 ||
-      rawNudity > 0.65 ||
-      suggestive > 0.85;
+      sexualActivity > 0.55 ||
+      sexualDisplay > 0.55 ||
+      erotica > 0.78 ||
+      verySuggestive > 0.88 ||
+      rawNudity > 0.85 ||
+      suggestive > 0.96;
 
     const weaponScore = data.weapon?.classes
       ? Math.max(
