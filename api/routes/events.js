@@ -1,9 +1,12 @@
-const express = require('express');
-const router = express.Router();
-const Event = require('../models/event');
-const User = require('../models/user');
+import { Router } from 'express';
+import Event from '../models/event.js';
+import User from '../models/user.js';
+import CityPollVote from '../models/cityPoll.js';
 
-// Помощна функция: взима потребителя от Bearer token, req.user или req.body/req.query
+const router = Router();
+// Автоматично премахва стария индекс userId_1 (за 1 глас), за да работи множественият избор
+CityPollVote.collection.dropIndex('userId_1').catch(() => {});
+
 async function resolveUser(req) {
   if (req.user) {
     if (req.user.role) return req.user;
@@ -25,7 +28,6 @@ async function resolveUser(req) {
   return null;
 }
 
-// Middleware за проверка дали потребителят може да качва и редактира събития
 async function requireEventEditor(req, res, next) {
   try {
     const user = await resolveUser(req);
@@ -45,7 +47,103 @@ async function requireEventEditor(req, res, next) {
   }
 }
 
-// GET /api/events?city=Враца
+router.post('/city-poll', async (req, res) => {
+  try {
+    const { city, selected } = req.body || {};
+
+    if (!city || typeof city !== 'string' || !city.trim()) {
+      return res.status(400).json({ message: 'Моля, избери град.' });
+    }
+
+    const resolvedUser = await resolveUser(req);
+    const voterId = resolvedUser?._id
+      ? String(resolvedUser._id)
+      : req.body?.userId
+      ? String(req.body.userId).trim()
+      : '';
+
+    if (!voterId) {
+      return res.status(400).json({ message: 'Липсва идентификатор на потребителя.' });
+    }
+
+    const cleanCity = city.trim();
+    const query = { userId: voterId, city: cleanCity };
+
+    if (selected === false) {
+      await CityPollVote.deleteOne(query);
+      return res.status(200).json({
+        success: true,
+        selected: false,
+        city: cleanCity,
+      });
+    }
+
+    if (selected === true) {
+      const vote = await CityPollVote.findOneAndUpdate(
+        query,
+        { $setOnInsert: { userId: voterId, city: cleanCity } },
+        { upsert: true, new: true }
+      );
+      return res.status(200).json({
+        success: true,
+        selected: true,
+        vote,
+      });
+    }
+
+    const existing = await CityPollVote.findOne(query);
+    if (existing) {
+      await CityPollVote.deleteOne({ _id: existing._id });
+      return res.status(200).json({
+        success: true,
+        selected: false,
+        city: cleanCity,
+      });
+    }
+
+    const vote = await CityPollVote.create(query);
+    return res.status(200).json({
+      success: true,
+      selected: true,
+      vote,
+    });
+  } catch (err) {
+    console.error('POST /events/city-poll error:', err);
+    return res.status(500).json({ message: 'Грешка при запис на гласа.' });
+  }
+});
+
+router.get('/city-poll/results', async (req, res) => {
+  try {
+    const results = await CityPollVote.aggregate([
+      {
+        $group: {
+          _id: '$city',
+          votes: { $sum: 1 },
+        },
+      },
+      {
+        $project: {
+          _id: 0,
+          city: '$_id',
+          votes: 1,
+        },
+      },
+      { $sort: { votes: -1, city: 1 } },
+    ]);
+
+    const totalVotes = results.reduce((sum, item) => sum + item.votes, 0);
+
+    return res.status(200).json({
+      totalVotes,
+      results,
+    });
+  } catch (err) {
+    console.error('GET /events/city-poll/results error:', err);
+    return res.status(500).json({ message: 'Грешка при зареждане на резултатите.' });
+  }
+});
+
 router.get('/', async (req, res) => {
   try {
     const filter = {};
@@ -64,7 +162,6 @@ router.get('/', async (req, res) => {
   }
 });
 
-// POST /api/events (само за admin и event_editor)
 router.post('/', requireEventEditor, async (req, res) => {
   try {
     const {
@@ -110,7 +207,6 @@ router.post('/', requireEventEditor, async (req, res) => {
   }
 });
 
-// PUT /api/events/:id (само за admin и event_editor)
 router.put('/:id', requireEventEditor, async (req, res) => {
   try {
     const updateData = { ...req.body };
@@ -146,7 +242,6 @@ router.put('/:id', requireEventEditor, async (req, res) => {
   }
 });
 
-// POST /api/events/:id/rsvp — записване или отписване
 router.post('/:id/rsvp', async (req, res) => {
   try {
     const user = await resolveUser(req);
@@ -167,7 +262,6 @@ router.post('/:id/rsvp', async (req, res) => {
       (att) => String(att._id || att) === userIdStr
     );
 
-    // Ако вече е записан — отписваме го
     if (existingIndex !== -1) {
       event.attendees.splice(existingIndex, 1);
       await event.save();
@@ -178,14 +272,12 @@ router.post('/:id/rsvp', async (req, res) => {
       });
     }
 
-    // Проверка за общ лимит на местата
     if (event.attendees.length >= event.maxSpots) {
       return res.status(400).json({
         message: 'Няма свободни места за това събитие.',
       });
     }
 
-    // Проверка за баланс по пол (ако в User модела полът е "Men" или "Women")
     const isMan = user.gender === 'Men' || user.gender === 'Male';
     const isWoman = user.gender === 'Women' || user.gender === 'Female';
 
@@ -224,6 +316,19 @@ router.post('/:id/rsvp', async (req, res) => {
     res.status(500).json({ message: 'Грешка при записване за събитие.' });
   }
 });
+router.delete('/:id', requireEventEditor, async (req, res) => {
+  try {
+    const deleted = await Event.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ message: 'Събитието не е намерено.' });
+    }
+    res.json({ message: 'Събитието е изтрито успешно.', id: deleted._id });
+  } catch (err) {
+    console.error('DELETE /events/:id error:', err);
+    res.status(500).json({ message: 'Грешка при изтриване на събитие.' });
+  }
+});
 
 
-module.exports = router;
+
+export default router;
